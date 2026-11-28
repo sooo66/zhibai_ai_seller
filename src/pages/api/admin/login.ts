@@ -5,6 +5,8 @@ import {
   verifyAdminPassword,
 } from "../../../lib/admin-auth";
 
+import { env } from "../../../lib/env";
+
 export const prerender = false;
 
 export const POST: APIRoute = async ({ request, cookies }) => {
@@ -18,6 +20,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   cookies.set(adminCookieName(), makeAdminCookieValue(), {
     httpOnly: true,
     sameSite: "lax",
+    secure: env("APP_BASE_URL", "").startsWith("https://"),
     path: "/",
     maxAge: 60 * 60 * 24 * 7,
   });
