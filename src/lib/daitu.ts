@@ -63,6 +63,7 @@ export async function daituConnect() {
 
 export async function daituTrade(input: {
   sharedCode: string;
+  race?: string;
   num?: number;
   contact: string;
   requestNo: string;
@@ -75,18 +76,22 @@ export async function daituTrade(input: {
       data: {
         tradeNo: `DRY${input.requestNo}`,
         amount: "0.00",
-        secret: `DRY-RUN-SECRET-${input.sharedCode}`,
+        secret: `DRY-RUN-SECRET-${input.sharedCode}${input.race ? `-${input.race}` : ""}`,
         stock: "999",
       },
     };
   }
-  return postForm("/shared/commodity/trade", {
+  const payload: Dict = {
     shared_code: input.sharedCode,
     num: input.num ?? 1,
     contact: input.contact,
     request_no: input.requestNo.slice(0, 16),
     device: 0,
-  });
+  };
+  if (input.race?.trim()) {
+    payload.race = input.race.trim();
+  }
+  return postForm("/shared/commodity/trade", payload);
 }
 
 export async function daituQuery(tradeNo: string) {

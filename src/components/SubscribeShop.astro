@@ -99,6 +99,7 @@ const firstSelectable =
                 <div class="plan-heading-row">
                   <h2 class="checkout-title tabular" data-testid="checkout-title">—</h2>
                   <span class="type-badge" data-testid="plan-type-badge">卡密直充</span>
+                  <span class="stock-badge tabular" data-testid="plan-stock-badge" hidden></span>
                 </div>
                 <p class="checkout-hint" data-testid="checkout-hint">
                   付款后发放卡密 · 自助充到你自己的账号
@@ -438,6 +439,7 @@ const firstSelectable =
     accountWarning: string;
     notice: PlanNotice;
     inStock: boolean;
+    stockCount: number | null;
   };
 
   type ProductFamily = {
@@ -471,6 +473,7 @@ const firstSelectable =
 
     const titleEl = bar.querySelector<HTMLElement>("[data-testid='checkout-title']");
     const typeBadgeEl = bar.querySelector<HTMLElement>("[data-testid='plan-type-badge']");
+    const stockBadgeEl = bar.querySelector<HTMLElement>("[data-testid='plan-stock-badge']");
     const hintEl = bar.querySelector<HTMLElement>("[data-testid='checkout-hint']");
     const summaryNameEl = bar.querySelector<HTMLElement>("[data-testid='summary-plan-name']");
     const summaryPriceEl = bar.querySelector<HTMLElement>("[data-testid='summary-plan-price']");
@@ -769,6 +772,26 @@ const firstSelectable =
         }
       }
 
+      if (stockBadgeEl) {
+        if (!plan.inStock || plan.stockCount === 0) {
+          stockBadgeEl.hidden = false;
+          stockBadgeEl.textContent = "库存 0 · 已售罄";
+          stockBadgeEl.dataset.tone = "oos";
+        } else if (typeof plan.stockCount === "number") {
+          stockBadgeEl.hidden = false;
+          if (plan.stockCount <= 5) {
+            stockBadgeEl.textContent = `库存紧张 · 仅剩 ${plan.stockCount}`;
+            stockBadgeEl.dataset.tone = "low";
+          } else {
+            stockBadgeEl.textContent = `现货 · 余 ${plan.stockCount}`;
+            stockBadgeEl.dataset.tone = "ok";
+          }
+        } else {
+          stockBadgeEl.hidden = true;
+          stockBadgeEl.textContent = "";
+        }
+      }
+
       if (hintEl) {
         hintEl.textContent = plan.summary || plan.notice.delivery;
       }
@@ -796,9 +819,24 @@ const firstSelectable =
           "plan-pill tabular" +
           (p.id === plan.id ? " active" : "") +
           (p.inStock ? "" : " is-oos");
-        btn.textContent = p.inStock
+
+        const mainSpan = document.createElement("span");
+        mainSpan.textContent = p.inStock
           ? `${p.planLabel} · ¥${p.priceCny}`
-          : `${p.planLabel} · 已售罄`;
+          : `${p.planLabel}`;
+        btn.appendChild(mainSpan);
+
+        const stockSpan = document.createElement("span");
+        if (!p.inStock || p.stockCount === 0) {
+          stockSpan.className = "pill-stock oos";
+          stockSpan.textContent = "已售罄";
+          btn.appendChild(stockSpan);
+        } else if (typeof p.stockCount === "number") {
+          stockSpan.className = p.stockCount <= 5 ? "pill-stock low" : "pill-stock";
+          stockSpan.textContent = p.stockCount <= 5 ? `仅剩${p.stockCount}` : `余${p.stockCount}`;
+          btn.appendChild(stockSpan);
+        }
+
         btn.dataset.productId = String(p.id);
         btn.dataset.testid = `plan-${p.slug}`;
         btn.setAttribute("aria-pressed", p.id === plan.id ? "true" : "false");
@@ -1189,6 +1227,32 @@ const firstSelectable =
     border: 1px solid #fecaca;
   }
 
+  .stock-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+  }
+
+  .stock-badge[hidden] {
+    display: none;
+  }
+
+  .stock-badge[data-tone="low"] {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+    border-color: var(--amber-border);
+  }
+
+  .stock-badge[data-tone="oos"] {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fecaca;
+  }
+
   .checkout-hint {
     margin: 0.35rem 0 0;
     font-size: 0.86rem;
@@ -1210,8 +1274,11 @@ const firstSelectable =
   }
 
   :global(.plan-pill) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
     height: 2.05rem;
-    padding: 0 0.85rem;
+    padding: 0 0.75rem 0 0.85rem;
     border-radius: 999px;
     border: 1px solid var(--border-strong);
     background: var(--surface);
@@ -1223,6 +1290,41 @@ const firstSelectable =
       background 0.15s ease,
       border-color 0.15s ease,
       color 0.15s ease;
+  }
+
+  :global(.plan-pill .pill-stock) {
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.18rem 0.42rem;
+    border-radius: 999px;
+    background: #f0fdf4;
+    color: #15803d;
+  }
+
+  :global(.plan-pill .pill-stock.low) {
+    background: #fffbeb;
+    color: #b45309;
+  }
+
+  :global(.plan-pill .pill-stock.oos) {
+    background: #fef2f2;
+    color: #dc2626;
+  }
+
+  :global(.plan-pill.active .pill-stock) {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+  }
+
+  :global(.plan-pill.active .pill-stock.low) {
+    background: rgba(251, 191, 36, 0.26);
+    color: #fef3c7;
+  }
+
+  :global(.plan-pill.is-oos.active .pill-stock.oos) {
+    background: rgba(220, 38, 38, 0.12);
+    color: #b91c1c;
   }
 
   :global(.plan-pill:hover:not(:disabled):not(.active)) {

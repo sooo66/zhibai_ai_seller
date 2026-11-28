@@ -33,6 +33,7 @@ export async function confirmPaidAndFulfill(orderNo: string) {
   try {
     const result = await daituTrade({
       sharedCode: product.daitu_code,
+      race: product.daitu_race || undefined,
       contact: fresh.email,
       requestNo: fresh.order_no,
     });

@@ -116,6 +116,18 @@ export function getFulfillGuide(product?: Pick<Product, "slug" | "fulfill_type">
     };
   }
 
+  if (slug.startsWith("gemini-") && type === "card") {
+    return {
+      title: "Gemini iOS 卡密自助充值教程（需电脑端操作）",
+      subtitle: "独享原号充值（非家庭组共享），仅限当前无有效订阅的免费谷歌账号。",
+      steps: [
+        "确认待充值谷歌账号当前为免费状态（无有效 Google One / Gemini 会员或试用；取消续费≠已到期，切勿自行删除 Google One 服务）。",
+        "使用电脑端浏览器，查看发货内容附带的充值中心地址与教程，安装获取账号 Token 的辅助插件并提取 Token（切勿公开分享 Token）。",
+        "在充值中心填入账号 Token 与上方卡密提交兑换；iOS 渠道通常快速到账，完成后回到 Gemini 刷新核对会员状态。",
+      ],
+    };
+  }
+
   if (slug.startsWith("gemini-")) {
     return {
       title: "Gemini Ultra 成品号登录教程",

@@ -1,7 +1,7 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
-import { getDaituSyncSnapshot, isInStock } from "../../../lib/daitu-stock";
+import { getFreshDaituStock, getStockCount, isInStock } from "../../../lib/daitu-stock";
 import { createOrder, getProductById } from "../../../lib/db";
 import { resolveShop16688PayUrl } from "../../../lib/shop16688";
 
@@ -33,10 +33,11 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    const syncSnap = await getDaituSyncSnapshot();
-    if (!isInStock(syncSnap.stockByCode, product.daitu_code)) {
+    const syncSnap = await getFreshDaituStock();
+    const liveStock = getStockCount(syncSnap.stockByCode, product.daitu_code);
+    if (!isInStock(syncSnap.stockByCode, product.daitu_code) || (liveStock !== null && liveStock <= 0)) {
       return new Response(
-        JSON.stringify({ error: "该套餐当前已售罄，请刷新页面选择其他规格" }),
+        JSON.stringify({ error: "该套餐实时库存已售罄，请刷新页面选择其他规格" }),
         { status: 409, headers: { "Content-Type": "application/json" } },
       );
     }

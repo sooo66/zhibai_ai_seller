@@ -2,8 +2,8 @@ import { env } from "./env";
 import type Database from "better-sqlite3";
 
 export function getPaymentTtlMinutes() {
-  const n = Number(env("PAYMENT_ORDER_TTL_MIN", "30"));
-  return Number.isFinite(n) && n > 0 ? n : 30;
+  const n = Number(env("PAYMENT_ORDER_TTL_MIN", "5"));
+  return Number.isFinite(n) && n > 0 ? n : 5;
 }
 
 export function cnyToUsdtBase(cny: number) {

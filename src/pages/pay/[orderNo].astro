@@ -1,6 +1,7 @@
 ---
 import PageLayout from "../../layouts/PageLayout.astro";
 import { getSessionUser } from "../../lib/auth";
+import { getFreshDaituStock, getStockCount, isInStock } from "../../lib/daitu-stock";
 import { expireOpenOrders, getOrderByNo, getProductById } from "../../lib/db";
 import { env } from "../../lib/env";
 import { getFulfillGuide } from "../../lib/fulfill-guide";
@@ -26,6 +27,11 @@ const usdt = getUsdtConfig();
 const payLabel = paymentStatusLabel(order.payment_status);
 const isOpen =
   order.payment_status === "pending" || order.payment_status === "confirming";
+const liveSnap = isOpen && product ? await getFreshDaituStock(5_000) : null;
+const liveStockCount =
+  liveSnap && product ? getStockCount(liveSnap.stockByCode, product.daitu_code) : null;
+const liveInStock =
+  liveSnap && product ? isInStock(liveSnap.stockByCode, product.daitu_code) : true;
 const allowSimulate = env("ALLOW_PAYMENT_SIMULATE") === "1";
 const sessionUser = getSessionUser(Astro.cookies);
 const isOwnerSession =
@@ -71,31 +77,49 @@ const isOwnerSession =
 
     {
       order.payment_status === "expired" ? (
-        <p class="expired-banner">
-          支付窗口已过期。若已转账或已扫码付款，请联系客服 support@magfieldai.top 并提供交易号，或返回重新下单。
+        <p class="expired-banner" id="expired-banner">
+          支付窗口（5 分钟）已过期。若已完成转账或扫码付款，请联系客服 support@magfieldai.top 并提供交易号，或返回重新下单。
         </p>
-      ) : null
+      ) : (
+        <p class="expired-banner" id="expired-banner" hidden>
+          支付窗口（5 分钟）已过期，请勿继续付款；请返回重新下单。
+        </p>
+      )
     }
+
+    <p
+      class="stock-out-banner"
+      id="stock-out-banner"
+      data-testid="stock-out-banner"
+      hidden={!isOpen || liveInStock}
+    >
+      ⚠️ 付款前实时库存检测：该套餐上游刚刚售罄（当前库存 0），已自动拦截付款以防扣款无货，请返回选择其他有货规格。
+    </p>
 
     <!-- Primary Alipay / WeChat 2-Step Checkout Card (Step 1: Pay -> Get MF- Voucher; Step 2: Paste & Redeem) -->
     {
       isAlipay16688 && isOpen ? (
         <div class="alipay-flow-card" data-testid="alipay-cta-box">
           <div class="alipay-step">
-            <span class="alipay-step-tag">第 1 步 · 扫码付款获取提货码</span>
+            <span class="alipay-step-tag">第 1 步 · 实时核验库存并扫码付款获取提货码</span>
             {shop16688PayUrl ? (
               <>
                 <a
-                  class="alipay-cta-btn"
+                  class:list={["alipay-cta-btn", { "is-disabled": !liveInStock }]}
                   href={shop16688PayUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  data-pay-url={shop16688PayUrl}
                   data-testid="alipay-16688-link"
+                  aria-disabled={!liveInStock ? "true" : "false"}
                 >
-                  前往完成支付宝 / 微信付款 · ¥{order.amount_cny} ↗
+                  {liveInStock
+                    ? `前往完成支付宝 / 微信付款 · ¥${order.amount_cny} ↗`
+                    : "当前库存不足，已暂停付款"}
                 </a>
+                <p id="alipay-stock-msg" class="alipay-stock-msg" hidden></p>
                 <p class="alipay-cta-note">
-                  打开收银台后请核对金额 <strong>¥{order.amount_cny}</strong>；扫码付款成功会<strong>自动显示一串 <code>MF-XXXX-XXXX-XXXX</code> 提货码</strong>，请直接复制。
+                  点击按钮前系统会实时核验上游库存，确认有货后再跳转收银台；请核对金额 <strong>¥{order.amount_cny}</strong>，扫码付款后将<strong>自动显示 <code>MF-XXXX-XXXX-XXXX</code> 提货码</strong>，直接复制即可。
                 </p>
               </>
             ) : (
@@ -260,6 +284,32 @@ const isOwnerSession =
           </div>
         ) : null
       }
+      {
+        isOpen ? (
+          <div class="row">
+            <span>实时库存</span>
+            <strong
+              class:list={[
+                "stock-live-text tabular",
+                {
+                  "is-oos": !liveInStock || liveStockCount === 0,
+                  "is-low": liveInStock && typeof liveStockCount === "number" && liveStockCount > 0 && liveStockCount <= 5,
+                },
+              ]}
+              id="pay-live-stock"
+              data-testid="pay-live-stock"
+            >
+              {!liveInStock || liveStockCount === 0
+                ? "已售罄（0 件）· 请勿付款"
+                : typeof liveStockCount === "number"
+                  ? liveStockCount <= 5
+                    ? `库存紧张 · 仅剩 ${liveStockCount} 件`
+                    : `充足 · 余 ${liveStockCount} 件`
+                  : "正常在售"}
+            </strong>
+          </div>
+        ) : null
+      }
       <div class="row">
         <span>支付状态</span>
         <div class="value-actions">
@@ -382,8 +432,105 @@ const isOwnerSession =
     }
   }
 
+  const stockOutBanner = document.getElementById("stock-out-banner");
+  const expiredBanner = document.getElementById("expired-banner");
+  const liveStockEl = document.getElementById("pay-live-stock");
+  const alipayLink = document.querySelector<HTMLAnchorElement>("[data-testid=alipay-16688-link]");
+  const alipayStockMsg = document.getElementById("alipay-stock-msg");
+
+  let orderBlockedReason = stockOutBanner && !stockOutBanner.hidden ? "oos" : "";
+
+  function applyStockDisplay(inStock: boolean, stockCount: number | null) {
+    if (!liveStockEl) return;
+    liveStockEl.classList.remove("is-oos", "is-low");
+    if (!inStock || stockCount === 0) {
+      liveStockEl.classList.add("is-oos");
+      liveStockEl.textContent = "已售罄（0 件）· 请勿付款";
+    } else if (typeof stockCount === "number") {
+      if (stockCount <= 5) {
+        liveStockEl.classList.add("is-low");
+        liveStockEl.textContent = `库存紧张 · 仅剩 ${stockCount} 件`;
+      } else {
+        liveStockEl.textContent = `充足 · 余 ${stockCount} 件`;
+      }
+    }
+  }
+
+  function blockPaymentUI(reason: "oos" | "expired") {
+    orderBlockedReason = reason;
+    if (reason === "oos" && stockOutBanner) stockOutBanner.hidden = false;
+    if (reason === "expired" && expiredBanner) expiredBanner.hidden = false;
+    if (alipayLink) {
+      alipayLink.classList.add("is-disabled");
+      alipayLink.setAttribute("aria-disabled", "true");
+      alipayLink.textContent = reason === "expired" ? "支付窗口已过期" : "当前库存不足，已暂停付款";
+    }
+    root?.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
+      b.disabled = true;
+    });
+  }
+
+  async function verifyStockBeforePay(): Promise<{ ok: boolean; reason?: string }> {
+    if (!orderNo) return { ok: true };
+    try {
+      const res = await fetch(
+        `/api/orders/stock-check?orderNo=${encodeURIComponent(orderNo)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) return { ok: true };
+      const data = await res.json();
+      applyStockDisplay(Boolean(data.inStock), data.stockCount ?? null);
+      if (data.expired) {
+        blockPaymentUI("expired");
+        return { ok: false, reason: "支付窗口（5 分钟）已过期，请返回重新下单。" };
+      }
+      if (!data.inStock || data.stockCount === 0) {
+        blockPaymentUI("oos");
+        return {
+          ok: false,
+          reason: "该套餐上游刚刚售罄，已自动拦截付款以防扣款无货，请返回选择其他规格。",
+        };
+      }
+      return { ok: true };
+    } catch {
+      return { ok: true };
+    }
+  }
+
+  alipayLink?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (orderBlockedReason) return;
+    const payUrl = alipayLink.dataset.payUrl || alipayLink.getAttribute("href") || "";
+    if (!payUrl) return;
+
+    const origText = alipayLink.textContent || "";
+    alipayLink.classList.add("is-busy");
+    alipayLink.textContent = "正在实时核验库存…";
+    if (alipayStockMsg) alipayStockMsg.hidden = true;
+
+    const check = await verifyStockBeforePay();
+    alipayLink.classList.remove("is-busy");
+    if (!check.ok) {
+      if (alipayStockMsg) {
+        alipayStockMsg.textContent = check.reason || "当前无法付款";
+        alipayStockMsg.hidden = false;
+      }
+      return;
+    }
+
+    alipayLink.textContent = origText;
+    const opened = window.open(payUrl, "_blank", "noopener,noreferrer");
+    if (!opened && alipayStockMsg) {
+      alipayStockMsg.innerHTML = `库存充足！若浏览器拦截了新窗口，请 <a href="${payUrl}" target="_blank" rel="noopener noreferrer">点此直接打开收银台 ↗</a>`;
+      alipayStockMsg.hidden = false;
+    }
+  });
+
   root?.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
+      if (orderBlockedReason) return;
+      const check = await verifyStockBeforePay();
+      if (!check.ok) return;
       void copyText(btn.dataset.copy || "");
     });
   });
@@ -400,6 +547,7 @@ const isOwnerSession =
       const left = end - Date.now();
       if (!Number.isFinite(end) || left <= 0) {
         countdown.textContent = "支付窗口已结束";
+        if (phase === "pay") blockPaymentUI("expired");
         return;
       }
       const m = Math.floor(left / 60000);
@@ -676,7 +824,8 @@ const isOwnerSession =
     border-color: #fecaca;
   }
 
-  .expired-banner {
+  .expired-banner,
+  .stock-out-banner {
     margin: 1rem 0 0;
     padding: 0.85rem 1rem;
     border-radius: 0.85rem;
@@ -684,7 +833,54 @@ const isOwnerSession =
     border: 1px solid #fecaca;
     color: #b42318;
     font-size: 0.88rem;
+    font-weight: 500;
     line-height: 1.55;
+  }
+
+  .expired-banner[hidden],
+  .stock-out-banner[hidden] {
+    display: none;
+  }
+
+  .stock-live-text {
+    color: #15803d;
+  }
+
+  .stock-live-text.is-low {
+    color: #b45309;
+  }
+
+  .stock-live-text.is-oos {
+    color: #dc2626;
+  }
+
+  .alipay-cta-btn.is-disabled {
+    background: #94a3b8;
+    box-shadow: none;
+    cursor: not-allowed;
+    pointer-events: none;
+  }
+
+  .alipay-cta-btn.is-busy {
+    opacity: 0.85;
+    cursor: wait;
+  }
+
+  .alipay-stock-msg {
+    margin: 0;
+    font-size: 0.83rem;
+    color: #b42318;
+    line-height: 1.5;
+  }
+
+  .alipay-stock-msg[hidden] {
+    display: none;
+  }
+
+  .alipay-stock-msg a {
+    color: #0958d9;
+    font-weight: 600;
+    text-decoration: underline;
   }
 
   .alipay-flow-card {

@@ -18,6 +18,7 @@ export type Product = {
   cost_cny: number;
   price_cny: number;
   daitu_code: string;
+  daitu_race: string;
   shop16688_goods_no: string;
   shop16688_url: string;
   fulfill_type: FulfillType;
@@ -119,6 +120,11 @@ function migrateSchema(database: Database.Database) {
   if (!columnExists(database, "products", "cost_cny")) {
     database.exec(
       `ALTER TABLE products ADD COLUMN cost_cny REAL NOT NULL DEFAULT 0`,
+    );
+  }
+  if (!columnExists(database, "products", "daitu_race")) {
+    database.exec(
+      `ALTER TABLE products ADD COLUMN daitu_race TEXT NOT NULL DEFAULT ''`,
     );
   }
   if (!columnExists(database, "products", "shop16688_goods_no")) {

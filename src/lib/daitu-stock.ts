@@ -222,6 +222,37 @@ export async function getDaituStockByCode(): Promise<StockMap | null> {
   return snap.stockByCode;
 }
 
+/**
+ * Forces a fresh live stock fetch if the cache is older than `maxAgeMs` (default 5s).
+ * Used at order creation and pre-payment stock gates to prevent paying for just-sold-out SKUs.
+ */
+export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSnapshot> {
+  if (!isConfigured()) {
+    return {
+      stockByCode: null,
+      descriptionByCode: {},
+      syncedAt: null,
+      configured: false,
+    };
+  }
+  const now = Date.now();
+  if (cache && now - cache.at < maxAgeMs) {
+    return {
+      stockByCode: cache.stockByCode,
+      descriptionByCode: cache.descriptionByCode,
+      syncedAt: cache.at,
+      configured: true,
+    };
+  }
+  return refreshNow();
+}
+
+export function getStockCount(stockMap: StockMap | null, daituCode: string): number | null {
+  if (!stockMap || Object.keys(stockMap).length === 0) return null;
+  if (!(daituCode in stockMap)) return 0;
+  return Math.max(0, Math.floor(stockMap[daituCode] ?? 0));
+}
+
 export function isInStock(stockMap: StockMap | null, daituCode: string) {
   if (!stockMap || Object.keys(stockMap).length === 0) return true; // unconfigured / unknown → allow click; fulfill API validates
   if (!(daituCode in stockMap)) return false; // delisted / hidden upstream → treat as sold out

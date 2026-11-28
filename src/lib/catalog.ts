@@ -9,6 +9,7 @@ export type CatalogRow = {
   cost_cny: number;
   price_cny: number;
   daitu_code: string;
+  daitu_race?: string;
   shop16688_goods_no?: string;
   fulfill_type: FulfillType;
   channel_tag: string;
@@ -258,6 +259,30 @@ Gemini Ultra 成品账号 · 1个月 · 正规 iOS 充值渠道｜${tierLabel}
 const GEMINI_ACCOUNT_WARNING =
   "仅质保首次登录，不提供后续持续使用或订阅时长保障！本商品为成品号（非充值到您已有谷歌账号），首登后风控/封禁无售后。";
 
+const GEMINI_IOS_CARD_DESC = (tierLabel: string) => `GEMINI · iOS RECHARGE
+Gemini 月卡｜iOS 渠道卡密充值 · ${tierLabel}
+独享订阅 · iOS 渠道 · 非家庭组共享 · 不含账号
+
+⚠️ 已有会员禁止充值！无法升级覆盖！
+下单及提交前，请自行确认账号处于免费状态，无有效会员或试用订阅。
+已有会员请先联系客服确认处理方式。取消续费不代表订阅立即结束，请勿自行删除 Google One 服务来尝试恢复充值资格，以免影响现有权益。支持到期后再次充值；不支持在有效订阅上直接叠加或升级覆盖。
+
+💻 激活流程｜必须电脑端操作
+查看卡密附带的充值说明 → 前往充值中心 → 按教程安装获取 Token 的插件 → 获取账号 Token → 填入 Token 和卡密兑换。
+iOS 渠道通常快速到账，实际以处理结果为准。Token 属于敏感登录凭证，请核实插件来源与权限，勿公开分享。
+
+📋 账号与功能须知
+请提前检查账号能否正常登录，以及是否能使用 Antigravity（反重力）。
+如反重力提示地区不支持，可前往 Google 账号地区页面（https://policies.google.com/country-association-form）核实所属地区并按官方要求申请更正；更正不保证获批或开通功能。
+不承诺提供 Opus 5.5 或其他指定模型；无法使用指定模型、反重力或受限功能，不属于订阅质保范围。
+
+🛡️ 质保 30 天订阅
+质保期内异常掉订阅，请提供订单号及截图联系客服核实处理。
+封号不质保、不售后，介意请勿下单。`;
+
+const GEMINI_IOS_CARD_WARNING =
+  "已有会员禁止充值，无法升级覆盖（取消续费≠已到期，切勿删除 Google One）；必须电脑端操作安装插件提取 Token 兑换；质保 30 天订阅，封号无售后！";
+
 const GEMINI_ULTRA_TOPUP_DESC = `GEMINI ULTRA
 Gemini Ultra 代充值 · 1个月 · 正规 iOS 充值渠道｜200 美元档位
 
@@ -385,7 +410,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     account_warning:
       "严格限制：禁止微软邮箱、低价充过或领过 0 元会员的账号；续费需变 Free 后充（有概率充不上，能接受换新号再拍）；卡密售出不退不换。",
     visible: 1,
-    sort_order: 50,
+    sort_order: 5,
   },
   {
     slug: "gpt-pro-20x-ph",
@@ -411,6 +436,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 100,
     price_cny: 115,
     daitu_code: "DRAFT6893152BA47870EF",
+    daitu_race: "250点数额度",
     shop16688_goods_no: "G75372582",
     fulfill_type: "card",
     channel_tag: "",
@@ -500,6 +526,54 @@ export const CATALOG_ROWS: CatalogRow[] = [
     sort_order: 90,
   },
   {
+    slug: "gemini-pro-ios",
+    name: "Gemini Pro · iOS 卡密",
+    summary: "iOS 渠道独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Pro"),
+    cost_cny: 125,
+    price_cny: 144,
+    daitu_code: "25C45068F2296239",
+    daitu_race: "Gemini Pro",
+    shop16688_goods_no: "G98942458",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 91,
+  },
+  {
+    slug: "gemini-ultra-5x-ios",
+    name: "Gemini Ultra 5X · iOS 卡密",
+    summary: "iOS 渠道 Ultra 5X 独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Ultra 5X"),
+    cost_cny: 550,
+    price_cny: 633,
+    daitu_code: "25C45068F2296239",
+    daitu_race: "Gemini Ultra 5X",
+    shop16688_goods_no: "G73743690",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 93,
+  },
+  {
+    slug: "gemini-ultra-20x-ios",
+    name: "Gemini Ultra 20X · iOS 卡密",
+    summary: "iOS 渠道 Ultra 20X 独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Ultra 20X"),
+    cost_cny: 1050,
+    price_cny: 1208,
+    daitu_code: "25C45068F2296239",
+    daitu_race: "Gemini Ultra 20X",
+    shop16688_goods_no: "G66093073",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 95,
+  },
+  {
     slug: "gemini-ultra-5x-account",
     name: "Gemini Ultra 5X · 成品号",
     summary: "iOS 正规渠道 99.99 美元档成品号（交付账号/密码/辅邮/2FA）。",
@@ -564,10 +638,10 @@ export const CATALOG_ROWS: CatalogRow[] = [
 export function upsertCatalog(database: Database.Database) {
   const insert = database.prepare(`
     INSERT INTO products (
-      slug, name, summary, description, cost_cny, price_cny, daitu_code,
+      slug, name, summary, description, cost_cny, price_cny, daitu_code, daitu_race,
       shop16688_goods_no, fulfill_type, channel_tag, account_warning, visible, sort_order
     ) VALUES (
-      @slug, @name, @summary, @description, @cost_cny, @price_cny, @daitu_code,
+      @slug, @name, @summary, @description, @cost_cny, @price_cny, @daitu_code, @daitu_race,
       @shop16688_goods_no, @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
     )
     ON CONFLICT(slug) DO UPDATE SET
@@ -577,6 +651,7 @@ export function upsertCatalog(database: Database.Database) {
       cost_cny = excluded.cost_cny,
       price_cny = excluded.price_cny,
       daitu_code = excluded.daitu_code,
+      daitu_race = excluded.daitu_race,
       shop16688_goods_no = CASE
         WHEN products.shop16688_goods_no = '' THEN excluded.shop16688_goods_no
         ELSE products.shop16688_goods_no
@@ -592,6 +667,7 @@ export function upsertCatalog(database: Database.Database) {
     for (const row of CATALOG_ROWS) {
       insert.run({
         ...row,
+        daitu_race: row.daitu_race ?? "",
         shop16688_goods_no: row.shop16688_goods_no ?? "",
       });
     }
