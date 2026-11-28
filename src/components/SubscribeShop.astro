@@ -3,6 +3,7 @@ import { getSessionUser } from "../lib/auth";
 import { listVisibleProducts } from "../lib/db";
 import { getDaituSyncSnapshot } from "../lib/daitu-stock";
 import { env } from "../lib/env";
+import { getUsdtConfig } from "../lib/payment";
 import { groupProductsByFamily } from "../lib/product-families";
 import { isAlipay16688Enabled } from "../lib/shop16688";
 import BrandIcon from "./BrandIcon.astro";
@@ -16,6 +17,7 @@ const families = groupProductsByFamily(
 );
 const sessionUser = getSessionUser(Astro.cookies);
 const alipayEnabled = isAlipay16688Enabled();
+const usdt = getUsdtConfig();
 const allowDevTools = env("ALLOW_PAYMENT_SIMULATE") === "1";
 const familiesJson = JSON.stringify(families);
 const firstSelectable =
@@ -29,6 +31,7 @@ const firstSelectable =
   data-families={familiesJson}
   data-user-email={sessionUser?.email || ""}
   data-alipay-enabled={alipayEnabled ? "1" : "0"}
+  data-usdt-label={usdt.shortLabel}
 >
   {
     families.length === 0 ? (
@@ -154,7 +157,7 @@ const firstSelectable =
               <div class="checkout-card-head">
                 <span class="sub-label">订单结算</span>
                 <span class="pay-method-tag" id="pay-method-badge">
-                  {alipayEnabled ? "支付宝 / 微信" : "USDT · TRC-20"}
+                  {alipayEnabled ? "支付宝 / 微信" : usdt.shortLabel}
                 </span>
               </div>
 
@@ -209,7 +212,7 @@ const firstSelectable =
                   </span>
                   <span class="channel-text">
                     <strong>USDT</strong>
-                    <small>TRC-20 链上</small>
+                    <small>{usdt.channelSubtitle}</small>
                   </span>
                 </button>
               </div>
@@ -556,7 +559,9 @@ const firstSelectable =
       }
       if (payMethodBadge) {
         payMethodBadge.textContent =
-          selectedChannel === "alipay_16688" ? "支付宝 / 微信" : "USDT · TRC-20";
+          selectedChannel === "alipay_16688"
+            ? "支付宝 / 微信"
+            : shop.dataset.usdtLabel || "USDT";
       }
     }
 

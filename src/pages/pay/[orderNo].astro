@@ -231,7 +231,10 @@ const isOwnerSession =
               </div>
             </div>
             <div class="row"><span>参考人民币</span><strong class="tabular">¥{order.amount_cny}</strong></div>
-            <div class="row"><span>网络</span><strong>{usdt.network}</strong></div>
+            <div class="row"><span>收款网络</span><strong>{usdt.networkDisplay}</strong></div>
+            {usdt.chain === "xlayer" ? (
+              <div class="row"><span>USDT 合约</span><code class="break">{usdt.contract}</code></div>
+            ) : null}
             <div class="row value-row">
               <span>收款地址</span>
               <div class="value-actions">
@@ -274,8 +277,9 @@ const isOwnerSession =
     {
       !isAlipay16688 && isOpen ? (
         <div class="hint">
-          金额必须与页面显示的 <code data-testid="pay-usdt-exact">{order.amount_usdt}</code> USDT
-          完全一致（含小数），以便链上自动匹配。请勿多转或少转。
+          请务必通过 <strong>{usdt.networkDisplay}</strong> 转入与页面显示的
+          <code data-testid="pay-usdt-exact">{order.amount_usdt}</code> USDT
+          完全一致的金额（含小数），切勿选错网络，否则无法链上自动匹配。
         </div>
       ) : null
     }
@@ -295,7 +299,7 @@ const isOwnerSession =
               name="txId"
               required
               minlength="16"
-              placeholder="64 位交易哈希"
+              placeholder={usdt.txPlaceholder}
               data-testid="txid-input"
             />
             <button type="submit" class="btn btn-primary" data-testid="txid-submit">

@@ -23,6 +23,10 @@ import {
   fetchRecentUsdtTransfersTo,
   getUsdtTransferByTxId,
 } from "./tron";
+import {
+  fetchRecentXLayerUsdtTransfersTo,
+  getXLayerUsdtTransferByTxId,
+} from "./xlayer";
 
 function parseSqliteUtcSec(ts: string): number {
   const ms = Date.parse(ts.includes("T") ? ts : `${ts.replace(" ", "T")}Z`);
@@ -31,12 +35,16 @@ function parseSqliteUtcSec(ts: string): number {
 
 export async function scanAndMatchOpenOrders() {
   expireOpenOrders();
-  const { address } = getUsdtConfig();
+  const usdt = getUsdtConfig();
+  const { address } = usdt;
   if (!address || address.startsWith("TYour")) {
     return { scanned: 0, matched: [] as string[] };
   }
 
-  const transfers = await fetchRecentUsdtTransfersTo(address, 80);
+  const transfers =
+    usdt.chain === "xlayer"
+      ? await fetchRecentXLayerUsdtTransfersTo(address)
+      : await fetchRecentUsdtTransfersTo(address, 80);
   const matched: string[] = [];
 
   for (const t of transfers) {
@@ -202,7 +210,11 @@ export async function verifyTxForOrder(orderNo: string, txId: string) {
   }
 
   setPaymentStatus(orderNo, "confirming");
-  const transfer = await getUsdtTransferByTxId(txId);
+  const usdt = getUsdtConfig();
+  const transfer =
+    usdt.chain === "xlayer"
+      ? await getXLayerUsdtTransferByTxId(txId)
+      : await getUsdtTransferByTxId(txId);
   if (!transfer) {
     return getOrderByNo(orderNo)!;
   }
@@ -210,7 +222,7 @@ export async function verifyTxForOrder(orderNo: string, txId: string) {
     return getOrderByNo(orderNo)!;
   }
 
-  const { address } = getUsdtConfig();
+  const { address } = usdt;
   if (!addressesEqual(transfer.to, address)) {
     throw new Error("交易收款地址与本站不一致");
   }

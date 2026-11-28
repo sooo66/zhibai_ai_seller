@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
+import { getOrderByNo } from "../../../lib/db";
 import { orderPublicView } from "../../../lib/payment-confirm";
 import { verifyTxForOrder } from "../../../lib/payment-watcher";
 import { paymentStatusLabel } from "../../../lib/payment";
@@ -15,6 +16,15 @@ const schema = z.object({
 export const POST: APIRoute = async ({ request, cookies }) => {
   try {
     const body = schema.parse(await request.json());
+    const sessionUser = getSessionUser(cookies);
+    const existing = getOrderByNo(body.orderNo);
+    if (!existing) {
+      return new Response(JSON.stringify({ error: "订单不存在" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    const alreadyPaid = existing.payment_status === "paid";
     const order = await verifyTxForOrder(body.orderNo, body.txId);
     if (!order) {
       return new Response(JSON.stringify({ error: "订单不存在" }), {
@@ -22,12 +32,17 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    const sessionUser = getSessionUser(cookies);
+    const isOwner =
+      Boolean(sessionUser?.email) &&
+      sessionUser!.email.toLowerCase() === order.email.toLowerCase();
+    const matchedTx =
+      Boolean(order.payment_tx_id) &&
+      order.payment_tx_id!.toLowerCase() === body.txId.trim().toLowerCase();
     return new Response(
       JSON.stringify({
         ...orderPublicView(order, {
           sessionEmail: sessionUser?.email ?? null,
-          includeSecret: true,
+          includeSecret: !alreadyPaid || isOwner || matchedTx,
         }),
         paymentStatusLabel: paymentStatusLabel(order.payment_status),
       }),
