@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
@@ -173,6 +174,19 @@ function migrateSchema(database: Database.Database) {
       last_seen_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY(user_id) REFERENCES users(id)
     );
+
+    CREATE TABLE IF NOT EXISTS redeem_vouchers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code_hash TEXT NOT NULL UNIQUE,
+      code_hint TEXT NOT NULL DEFAULT '',
+      product_slug TEXT NOT NULL,
+      batch_no TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'available',
+      redeemed_order_no TEXT,
+      redeemed_email TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      redeemed_at TEXT
+    );
   `);
 
   database.exec(
@@ -202,6 +216,10 @@ function migrateSchema(database: Database.Database) {
   database.exec(
     `CREATE INDEX IF NOT EXISTS idx_user_sessions_user
      ON user_sessions(user_id)`,
+  );
+  database.exec(
+    `CREATE INDEX IF NOT EXISTS idx_redeem_vouchers_slug_status
+     ON redeem_vouchers(product_slug, status)`,
   );
 }
 
@@ -647,6 +665,147 @@ export function setOrderShop16688TradeNo(orderNo: string, tradeNo: string) {
     .prepare("UPDATE orders SET shop16688_trade_no = ? WHERE order_no = ?")
     .run(tradeNo, orderNo);
   return getOrderByNo(orderNo);
+}
+
+/* ---------------- Redeem Vouchers (16688 Auto-Card -> Magfield Fulfill) ---------------- */
+
+const VOUCHER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+function voucherPepper() {
+  return (
+    env("SESSION_SECRET") ||
+    env("QUERY_PASSWORD_PEPPER") ||
+    env("ADMIN_PASSWORD", "magfield-voucher-pepper")
+  );
+}
+
+export function normalizeVoucherCode(raw: string) {
+  return raw.trim().toUpperCase().replace(/\s+/g, "");
+}
+
+export function hashVoucherCode(rawCode: string) {
+  const normalized = normalizeVoucherCode(rawCode);
+  return crypto
+    .createHmac("sha256", voucherPepper())
+    .update(`voucher:${normalized}`)
+    .digest("hex");
+}
+
+function makeRandomVoucherCode() {
+  const seg = () => {
+    let s = "";
+    for (let i = 0; i < 4; i++) {
+      s += VOUCHER_ALPHABET[crypto.randomInt(0, VOUCHER_ALPHABET.length)];
+    }
+    return s;
+  };
+  return `MF-${seg()}-${seg()}-${seg()}`;
+}
+
+export function generateVoucherBatch(productSlug: string, count: number) {
+  const safeCount = Math.max(1, Math.min(500, Math.floor(count)));
+  const database = getDb();
+  const batchNo = `B${Date.now()}`;
+  const insert = database.prepare(
+    `INSERT INTO redeem_vouchers (code_hash, code_hint, product_slug, batch_no)
+     VALUES (?, ?, ?, ?)`,
+  );
+  const codes: string[] = [];
+  const tx = database.transaction(() => {
+    for (let i = 0; i < safeCount; i++) {
+      const code = makeRandomVoucherCode();
+      const hash = hashVoucherCode(code);
+      const hint = `${code.slice(0, 7)}-****-${code.slice(-4)}`;
+      insert.run(hash, hint, productSlug, batchNo);
+      codes.push(code);
+    }
+  });
+  tx();
+  return { batchNo, productSlug, codes };
+}
+
+export function claimVoucherForOrder(input: {
+  code: string;
+  orderNo: string;
+  productSlug: string;
+  email: string;
+}): { voucherId: number; alreadyClaimed: boolean } {
+  const normalized = normalizeVoucherCode(input.code);
+  if (normalized.length < 8) {
+    throw new Error("请输入完整的提货码（如 MF-XXXX-XXXX-XXXX）");
+  }
+  const codeHash = hashVoucherCode(normalized);
+  const database = getDb();
+
+  const tx = database.transaction(() => {
+    const row = database
+      .prepare("SELECT * FROM redeem_vouchers WHERE code_hash = ?")
+      .get(codeHash) as
+      | {
+          id: number;
+          product_slug: string;
+          status: string;
+          redeemed_order_no: string | null;
+        }
+      | undefined;
+
+    if (!row) {
+      throw new Error("提货码无效，请检查是否复制完整（不含多余空格）");
+    }
+    if (row.status === "void") {
+      throw new Error("该提货码已作废，请联系客服核查");
+    }
+    if (row.status === "redeemed") {
+      if (row.redeemed_order_no === input.orderNo) {
+        return { voucherId: row.id, alreadyClaimed: true };
+      }
+      throw new Error("该提货码已被其他订单兑换使用");
+    }
+    if (row.product_slug !== input.productSlug) {
+      throw new Error("该提货码对应的套餐与当前订单不一致，请核对所购规格");
+    }
+
+    const res = database
+      .prepare(
+        `UPDATE redeem_vouchers
+         SET status = 'redeemed',
+             redeemed_order_no = ?,
+             redeemed_email = ?,
+             redeemed_at = datetime('now')
+         WHERE id = ? AND status = 'available'`,
+      )
+      .run(input.orderNo, input.email.trim().toLowerCase(), row.id);
+
+    if (res.changes !== 1) {
+      throw new Error("提货码状态已变更，请重试");
+    }
+    return { voucherId: row.id, alreadyClaimed: false };
+  });
+
+  return tx();
+}
+
+export function listVoucherStatsBySlug(): Record<
+  string,
+  { available: number; redeemed: number }
+> {
+  const rows = getDb()
+    .prepare(
+      `SELECT product_slug, status, COUNT(*) AS cnt
+       FROM redeem_vouchers
+       GROUP BY product_slug, status`,
+    )
+    .all() as Array<{ product_slug: string; status: string; cnt: number }>;
+
+  const out: Record<string, { available: number; redeemed: number }> = {};
+  for (const r of rows) {
+    if (!out[r.product_slug]) {
+      out[r.product_slug] = { available: 0, redeemed: 0 };
+    }
+    if (r.status === "available") out[r.product_slug].available = r.cnt;
+    if (r.status === "redeemed") out[r.product_slug].redeemed = r.cnt;
+  }
+  return out;
 }
 
 export function listOrders(limit = 100) {

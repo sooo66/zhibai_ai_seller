@@ -9,6 +9,7 @@ export type CatalogRow = {
   cost_cny: number;
   price_cny: number;
   daitu_code: string;
+  shop16688_goods_no?: string;
   fulfill_type: FulfillType;
   channel_tag: string;
   account_warning: string;
@@ -282,6 +283,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 125,
     price_cny: 144,
     daitu_code: "8C2F1E5A1F8D8118",
+    shop16688_goods_no: "G51809430",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -297,6 +299,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 1450,
     price_cny: 1668,
     daitu_code: "GPTPLUS-ANNUAL-IOS-20261002",
+    shop16688_goods_no: "G36518889",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -312,6 +315,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 655,
     price_cny: 753,
     daitu_code: "F75FAA3508D63C46",
+    shop16688_goods_no: "G39079156",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -327,6 +331,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 1300,
     price_cny: 1495,
     daitu_code: "D88A649A5CC464F5",
+    shop16688_goods_no: "G27327946",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -342,6 +347,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 3150,
     price_cny: 3623,
     daitu_code: "2C3BD75F9CE2C758",
+    shop16688_goods_no: "G86802451",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -357,6 +363,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 3130,
     price_cny: 3600,
     daitu_code: "GPTPRO25X-CHILE-20260930",
+    shop16688_goods_no: "G56183572",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -372,6 +379,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 112,
     price_cny: 129,
     daitu_code: "6D66FF49218BF45C",
+    shop16688_goods_no: "G34984790",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
@@ -387,6 +395,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 1030,
     price_cny: 1185,
     daitu_code: "69526F78D0568841",
+    shop16688_goods_no: "G54902132",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
@@ -402,6 +411,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 100,
     price_cny: 115,
     daitu_code: "DRAFT6893152BA47870EF",
+    shop16688_goods_no: "G75372582",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -417,6 +427,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 55,
     price_cny: 63,
     daitu_code: "0B96BC7C7F85809E",
+    shop16688_goods_no: "G19167737",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -432,6 +443,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 230,
     price_cny: 265,
     daitu_code: "C01878BB9126D760",
+    shop16688_goods_no: "G92548557",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -447,6 +459,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 745,
     price_cny: 857,
     daitu_code: "9BFFB902156EC0F1",
+    shop16688_goods_no: "G65397095",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -462,6 +475,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 1490,
     price_cny: 1714,
     daitu_code: "96A0C324544B897E",
+    shop16688_goods_no: "G59848480",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -477,6 +491,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 240,
     price_cny: 276,
     daitu_code: "21B2AC8107463979",
+    shop16688_goods_no: "G74068432",
     fulfill_type: "account",
     channel_tag: "",
     account_warning:
@@ -492,6 +507,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 480,
     price_cny: 552,
     daitu_code: "8E7B67C254E14278",
+    shop16688_goods_no: "G62593572",
     fulfill_type: "account",
     channel_tag: "",
     account_warning: GEMINI_ACCOUNT_WARNING,
@@ -506,6 +522,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     cost_cny: 660,
     price_cny: 759,
     daitu_code: "B9CFC5EAB8580343",
+    shop16688_goods_no: "G85146102",
     fulfill_type: "account",
     channel_tag: "",
     account_warning: GEMINI_ACCOUNT_WARNING,
@@ -548,10 +565,10 @@ export function upsertCatalog(database: Database.Database) {
   const insert = database.prepare(`
     INSERT INTO products (
       slug, name, summary, description, cost_cny, price_cny, daitu_code,
-      fulfill_type, channel_tag, account_warning, visible, sort_order
+      shop16688_goods_no, fulfill_type, channel_tag, account_warning, visible, sort_order
     ) VALUES (
       @slug, @name, @summary, @description, @cost_cny, @price_cny, @daitu_code,
-      @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
+      @shop16688_goods_no, @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
     )
     ON CONFLICT(slug) DO UPDATE SET
       name = excluded.name,
@@ -560,6 +577,10 @@ export function upsertCatalog(database: Database.Database) {
       cost_cny = excluded.cost_cny,
       price_cny = excluded.price_cny,
       daitu_code = excluded.daitu_code,
+      shop16688_goods_no = CASE
+        WHEN products.shop16688_goods_no = '' THEN excluded.shop16688_goods_no
+        ELSE products.shop16688_goods_no
+      END,
       fulfill_type = excluded.fulfill_type,
       channel_tag = excluded.channel_tag,
       account_warning = excluded.account_warning,
@@ -568,7 +589,12 @@ export function upsertCatalog(database: Database.Database) {
   `);
 
   const tx = database.transaction(() => {
-    for (const row of CATALOG_ROWS) insert.run(row);
+    for (const row of CATALOG_ROWS) {
+      insert.run({
+        ...row,
+        shop16688_goods_no: row.shop16688_goods_no ?? "",
+      });
+    }
   });
   tx();
 }

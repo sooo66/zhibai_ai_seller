@@ -49,8 +49,7 @@ const isOwnerSession =
         <p class="lead">
           {isAlipay16688 ? (
             <>
-              点击下方按钮跳转至<strong>收银台对应商品页</strong>，使用支付宝或微信扫码付款；付款时请尽量填写与本站一致的邮箱{" "}
-              <code>{order.email}</code>，付款完成后回到本页领取发货内容。
+              <strong>两步秒领：</strong>先点击下方按钮跳转收银台完成支付宝 / 微信付款并获取自动发放的<strong>提货码（MF- 开头）</strong>，再回到本页粘贴提货码，系统立即自动发放正式卡密 / 成品账号。
             </>
           ) : (
             <>
@@ -78,29 +77,53 @@ const isOwnerSession =
       ) : null
     }
 
-    <!-- Primary Alipay / WeChat CTA placed prominently above details when open -->
+    <!-- Primary Alipay / WeChat 2-Step Checkout Card (Step 1: Pay -> Get MF- Voucher; Step 2: Paste & Redeem) -->
     {
       isAlipay16688 && isOpen ? (
-        shop16688PayUrl ? (
-          <div class="alipay-cta-box" data-testid="alipay-cta-box">
-            <a
-              class="alipay-cta-btn"
-              href={shop16688PayUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="alipay-16688-link"
-            >
-              前往完成支付宝 / 微信付款 · ¥{order.amount_cny} ↗
-            </a>
-            <p class="alipay-cta-note">
-              点击将在新窗口打开对应商品收银台（请核对商品为 <strong>{order.product_name}</strong>，金额 <strong>¥{order.amount_cny}</strong>）；支持支付宝与微信扫码，付款后请切回本页查看自动发货内容。
-            </p>
+        <div class="alipay-flow-card" data-testid="alipay-cta-box">
+          <div class="alipay-step">
+            <span class="alipay-step-tag">第 1 步 · 扫码付款获取提货码</span>
+            {shop16688PayUrl ? (
+              <>
+                <a
+                  class="alipay-cta-btn"
+                  href={shop16688PayUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="alipay-16688-link"
+                >
+                  前往完成支付宝 / 微信付款 · ¥{order.amount_cny} ↗
+                </a>
+                <p class="alipay-cta-note">
+                  打开收银台后请核对金额 <strong>¥{order.amount_cny}</strong>；扫码付款成功会<strong>自动显示一串 <code>MF-XXXX-XXXX-XXXX</code> 提货码</strong>，请直接复制。
+                </p>
+              </>
+            ) : (
+              <div class="hint" data-testid="alipay-url-missing">
+                该商品暂未绑定收银台直达链接（管理员可在 <code>/admin</code> 后台填写商品编号或直达链接后立即生效）。
+              </div>
+            )}
           </div>
-        ) : (
-          <div class="hint" data-testid="alipay-url-missing">
-            该商品暂未绑定收银台直达链接（管理员可在 <code>/admin</code> 后台填写商品编号或直达链接后立即生效）。
+
+          <div class="alipay-step alipay-step-redeem" data-testid="txid-box">
+            <span class="alipay-step-tag">第 2 步 · 粘贴提货码，立即发放正式卡密 / 成品号</span>
+            <form id="voucher-form" data-testid="voucher-form">
+              <input
+                name="voucherCode"
+                required
+                minlength="8"
+                placeholder="粘贴收银台发放的提货码（如 MF-ABCD-EFGH-JKLM）"
+                autocomplete="off"
+                spellcheck="false"
+                data-testid="voucher-input"
+              />
+              <button type="submit" class="btn btn-primary" data-testid="voucher-submit">
+                立即兑换发货
+              </button>
+            </form>
+            <p id="voucher-error" class="error" hidden data-testid="voucher-error"></p>
           </div>
-        )
+        </div>
       ) : null
     }
 
@@ -261,24 +284,22 @@ const isOwnerSession =
     <p id="pay-poll-msg" class="poll-msg" data-testid="pay-poll-msg" hidden></p>
 
     {
-      isOpen ? (
+      !isAlipay16688 && isOpen ? (
         <div class="txid-box" data-testid="txid-box">
-          <h2>{isAlipay16688 ? "已完成扫码付款？粘贴收银台订单号核对" : "未自动到账？粘贴交易号"}</h2>
+          <h2>未自动到账？粘贴交易号</h2>
           <p class="txid-help">
-            {isAlipay16688
-              ? "完成支付宝 / 微信付款后，可在此输入收银台订单号（如 FF261127...）立即核对并自动发货；若暂未自动到账，可携带单号联系客服确认。"
-              : "从钱包或交易所复制 TxID / 交易哈希，我们会在链上验真后自动发货。"}
+            从钱包或交易所复制 TxID / 交易哈希，我们会在链上验真后自动发货。
           </p>
           <form id="txid-form" data-testid="txid-form">
             <input
               name="txId"
               required
-              minlength={isAlipay16688 ? 6 : 16}
-              placeholder={isAlipay16688 ? "输入收银台订单号（如 FF261127102066）" : "64 位交易哈希"}
+              minlength="16"
+              placeholder="64 位交易哈希"
               data-testid="txid-input"
             />
             <button type="submit" class="btn btn-primary" data-testid="txid-submit">
-              {isAlipay16688 ? "核对发货" : "提交验真"}
+              提交验真
             </button>
           </form>
           <p id="txid-error" class="error" hidden data-testid="txid-error"></p>
@@ -512,6 +533,53 @@ const isOwnerSession =
     }
   });
 
+  const voucherForm = document.getElementById("voucher-form") as HTMLFormElement | null;
+  const voucherErr = document.getElementById("voucher-error");
+  voucherForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!voucherForm || !voucherErr) return;
+    voucherErr.hidden = true;
+    const voucherCode = (
+      voucherForm.elements.namedItem("voucherCode") as HTMLInputElement
+    ).value.trim();
+    const btn = voucherForm.querySelector("button[type=submit]") as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = "兑换出卡中…";
+    try {
+      const res = await fetch("/api/orders/redeem-voucher", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderNo, voucherCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        voucherErr.textContent = data.error || "兑换失败，请检查提货码";
+        voucherErr.hidden = false;
+        return;
+      }
+      if (statusEl) statusEl.textContent = data.paymentStatusLabel || "已付款";
+      if (fulfillEl) fulfillEl.textContent = fulfillLabel(data.fulfillStatus);
+      if (data.fulfillStatus === "done" && data.deliverSecret) {
+        if (pollMsg) {
+          pollMsg.hidden = false;
+          pollMsg.textContent = "提货码验证通过，正式内容已发放！";
+        }
+        showDeliver(data);
+        if (pollTimer) clearInterval(pollTimer);
+      } else {
+        pollCount = 0;
+        phase = "fulfill";
+        refreshPayment(true);
+      }
+    } catch {
+      voucherErr.textContent = "网络异常，请稍后重试";
+      voucherErr.hidden = false;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "立即兑换发货";
+    }
+  });
+
   const form = document.getElementById("txid-form") as HTMLFormElement | null;
   const txErr = document.getElementById("txid-error");
   form?.addEventListener("submit", async (e) => {
@@ -615,23 +683,59 @@ const isOwnerSession =
     line-height: 1.55;
   }
 
-  .alipay-cta-box {
+  .alipay-flow-card {
     margin-top: 1.25rem;
-    padding: 1.15rem 1.25rem;
-    border-radius: 1rem;
+    padding: 1.25rem 1.35rem;
+    border-radius: 1.05rem;
     border: 1px solid rgba(22, 119, 255, 0.24);
     background: linear-gradient(180deg, #f5f9ff 0%, #ffffff 100%);
     display: flex;
     flex-direction: column;
-    gap: 0.7rem;
+    gap: 1.15rem;
   }
 
-  .alipay-cta-box[hidden],
-  .guide-preview[hidden],
+  .alipay-flow-card[hidden],
   .txid-box[hidden],
   .sim-box[hidden],
   .deliver[hidden] {
     display: none;
+  }
+
+  .alipay-step {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .alipay-step-redeem {
+    padding-top: 1.05rem;
+    border-top: 1px dashed rgba(22, 119, 255, 0.22);
+  }
+
+  .alipay-step-tag {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #0958d9;
+    letter-spacing: 0.01em;
+  }
+
+  #voucher-form {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    align-items: center;
+  }
+
+  #voucher-form input {
+    flex: 1 1 15rem;
+    height: 2.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.75rem;
+    background: #ffffff;
+    color: var(--foreground);
+    padding: 0 0.9rem;
+    font-family: var(--font-mono);
+    font-size: 0.88rem;
   }
 
   .alipay-cta-btn {

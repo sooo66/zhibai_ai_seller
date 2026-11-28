@@ -1,7 +1,7 @@
 ---
 import PageLayout from "../../layouts/PageLayout.astro";
 import { isAdminAuthed } from "../../lib/admin-auth";
-import { listAllProducts, listOrders } from "../../lib/db";
+import { listAllProducts, listOrders, listVoucherStatsBySlug } from "../../lib/db";
 import { daituConnect, isDaituDryRun } from "../../lib/daitu";
 import { listEnabledPaymentProviders, listPaymentProviders } from "../../lib/payments";
 
@@ -13,6 +13,7 @@ if (!isAdminAuthed(Astro.cookies)) {
 
 const products = listAllProducts();
 const orders = listOrders(80);
+const voucherStats = listVoucherStatsBySlug();
 const dryRun = isDaituDryRun();
 const providers = listPaymentProviders();
 const enabledProviders = listEnabledPaymentProviders();
@@ -30,6 +31,7 @@ try {
 
 const productsJson = JSON.stringify(products);
 const ordersJson = JSON.stringify(orders);
+const voucherStatsJson = JSON.stringify(voucherStats);
 const exceptionCount = orders.filter(
   (o) =>
     o.payment_status === "manual_review" ||
@@ -74,12 +76,21 @@ const exceptionCount = orders.filter(
             <th>售价</th>
             <th>16688 商品编号</th>
             <th>16688 直达付款链接</th>
+            <th>提货码库存</th>
             <th>上架</th>
             <th>操作</th>
           </tr>
         </thead>
         <tbody id="products-body"></tbody>
       </table>
+    </div>
+
+    <div id="voucher-modal" class="voucher-box" hidden>
+      <div class="voucher-box-head">
+        <strong id="voucher-box-title">提货码批次</strong>
+        <button type="button" class="toggle-btn" id="copy-vouchers-btn">一键复制全部</button>
+      </div>
+      <textarea id="voucher-box-text" rows="8" readonly></textarea>
     </div>
 
     <h2>订单 <span class="meta" data-testid="exception-count">异常 {exceptionCount}</span></h2>
@@ -103,13 +114,18 @@ const exceptionCount = orders.filter(
   </section>
 </PageLayout>
 
-<script define:vars={{ productsJson, ordersJson }}>
+<script define:vars={{ productsJson, ordersJson, voucherStatsJson }}>
   const products = JSON.parse(productsJson);
   const orders = JSON.parse(ordersJson);
+  const voucherStats = JSON.parse(voucherStatsJson);
   const msg = document.getElementById("admin-msg");
   const productsBody = document.getElementById("products-body");
   const ordersBody = document.getElementById("orders-body");
   const syncBtn = document.getElementById("sync-16688-btn");
+  const voucherBox = document.getElementById("voucher-modal");
+  const voucherBoxTitle = document.getElementById("voucher-box-title");
+  const voucherBoxText = document.getElementById("voucher-box-text");
+  const copyVouchersBtn = document.getElementById("copy-vouchers-btn");
 
   function esc(s) {
     return String(s ?? "")
@@ -145,8 +161,14 @@ const exceptionCount = orders.filter(
         <td>
           <input type="url" class="cell-input url-input" placeholder="https://www.16688.com.cn/..." value="${esc(p.shop16688_url || "")}" data-id="${p.id}" />
         </td>
+        <td class="tabular">
+          ${(voucherStats[p.slug]?.available || 0)} 可用 / ${(voucherStats[p.slug]?.redeemed || 0)} 已兑
+        </td>
         <td>${p.visible ? "是" : "否"}</td>
-        <td>
+        <td class="ops">
+          <button type="button" class="gen-voucher-btn" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}">
+            生成30码
+          </button>
           <button type="button" class="toggle-btn" data-id="${p.id}" data-visible="${p.visible}">
             ${p.visible ? "隐藏" : "上架"}
           </button>
@@ -228,9 +250,44 @@ const exceptionCount = orders.filter(
     location.href = "/admin/login";
   });
 
+  copyVouchersBtn?.addEventListener("click", async () => {
+    if (!voucherBoxText) return;
+    await navigator.clipboard.writeText(voucherBoxText.value);
+    showMsg("已复制全部提货码，可直接粘贴到 16688「加卡」");
+  });
+
   productsBody?.addEventListener("click", async (e) => {
     const t = e.target;
-    if (!(t instanceof HTMLElement) || !t.classList.contains("toggle-btn")) return;
+    if (!(t instanceof HTMLElement)) return;
+
+    if (t.classList.contains("gen-voucher-btn")) {
+      const slug = t.dataset.slug;
+      const name = t.dataset.name;
+      t.setAttribute("disabled", "true");
+      try {
+        const res = await fetch("/api/admin/vouchers", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ slug, count: 30 }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showMsg(data.error || "生成失败");
+          return;
+        }
+        if (voucherBox && voucherBoxTitle && voucherBoxText) {
+          voucherBoxTitle.textContent = `${name} · 新生成 30 个提货码（批次 ${data.batchNo}）`;
+          voucherBoxText.value = data.text || "";
+          voucherBox.hidden = false;
+        }
+        showMsg(`已为「${name}」生成 30 个新提货码，可直接复制到 16688 加卡`);
+      } finally {
+        t.removeAttribute("disabled");
+      }
+      return;
+    }
+
+    if (!t.classList.contains("toggle-btn")) return;
     const id = Number(t.dataset.id);
     const visible = !(Number(t.dataset.visible) === 1);
     const res = await fetch("/api/admin/products", {
@@ -419,6 +476,7 @@ const exceptionCount = orders.filter(
   }
 
   .toggle-btn,
+  .gen-voucher-btn,
   .confirm-btn,
   .retry-btn {
     border: 1px solid var(--border-strong);
@@ -429,6 +487,32 @@ const exceptionCount = orders.filter(
     font-size: 0.75rem;
     cursor: pointer;
     white-space: nowrap;
+  }
+
+  .voucher-box {
+    margin-top: 1rem;
+    padding: 1rem;
+    border-radius: 0.9rem;
+    border: 1px solid var(--magnetic-ring);
+    background: var(--surface);
+  }
+
+  .voucher-box-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 0.65rem;
+  }
+
+  .voucher-box textarea {
+    width: 100%;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    padding: 0.75rem;
+    border-radius: 0.65rem;
+    border: 1px solid var(--border-strong);
+    background: var(--background);
+    color: var(--foreground);
   }
 
   .confirm-btn {
