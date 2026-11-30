@@ -1,4 +1,6 @@
+import { getStockCount } from "./daitu-stock";
 import type { FulfillType, Product } from "./db";
+import { resolveShop16688PayUrl } from "./shop16688";
 
 export type FamilyId =
   | "chatgpt"
@@ -66,12 +68,16 @@ export const FAMILY_DEFS: FamilyMeta[] = [
     productLabel: "Gemini",
     match: (p) => p.slug.startsWith("gemini-"),
     planLabel: (p) => {
+      if (p.slug === "gemini-pro-ios") return "Pro 卡密";
+      if (p.slug === "gemini-ultra-5x-ios") return "Ultra 5X 卡密";
+      if (p.slug === "gemini-ultra-20x-ios") return "Ultra 20X 卡密";
       if (p.slug.includes("topup")) return "Ultra 20X 代充";
       if (p.slug.includes("5x")) return "Ultra 5X 成品号";
       if (p.slug.includes("20x")) return "Ultra 20X 成品号";
       return "成品号";
     },
-    periodHint: (p) => (p.slug.includes("topup") ? "/ 月" : ""),
+    periodHint: (p) =>
+      p.slug.includes("topup") || p.slug.endsWith("-ios") ? "/ 月" : "",
   },
   {
     id: "codex",
@@ -106,7 +112,10 @@ export type FamilyPlan = {
   accountWarning: string;
   notice: PlanNotice;
   inStock: boolean;
+  stockCount: number | null;
   daituCode: string;
+  shop16688GoodsNo: string;
+  shop16688PayUrl: string;
 };
 
 export type ProductFamily = {
@@ -214,6 +223,24 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
     requirement: "直接登录交付成品号（附接码地址 mailcom.yeahzi.app），保持稳定纯净网络",
     warranty: "质保首次登录（12 小时内反馈）+ 质保 30 天订阅；不含封号质保",
   },
+  "gemini-pro-ios": {
+    delivery: "发放 iOS 渠道自助充值卡密 + 充值说明，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
+  "gemini-ultra-5x-ios": {
+    delivery: "发放 iOS 渠道 Ultra 5X 自助充值卡密，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
+  "gemini-ultra-20x-ios": {
+    delivery: "发放 iOS 渠道 Ultra 20X 自助充值卡密，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
   "gemini-ultra-5x-account": {
     delivery: "正规 iOS 渠道 99.99 美元档成品号（交付 账号----密码----辅助邮箱----2FA密钥）",
     requirement: "本商品为成品号而非充到自有谷歌号；登录后勿频繁切 IP 或多人共享",
@@ -288,9 +315,8 @@ export function groupProductsByFamily(
       .filter(def.match)
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((p) => {
-        const known =
-          stockByCode && Object.prototype.hasOwnProperty.call(stockByCode, p.daitu_code);
-        const inStock = !known || (stockByCode![p.daitu_code] ?? 0) > 0;
+        const stockCount = getStockCount(stockByCode, p.daitu_code);
+        const inStock = stockCount !== null && stockCount > 0;
         const upstreamDesc = descriptionByCode?.[p.daitu_code];
         return {
           id: p.id,
@@ -306,7 +332,10 @@ export function groupProductsByFamily(
           accountWarning: p.account_warning || "",
           notice: buildPlanNotice(p, upstreamDesc),
           inStock,
+          stockCount,
           daituCode: p.daitu_code,
+          shop16688GoodsNo: p.shop16688_goods_no || "",
+          shop16688PayUrl: resolveShop16688PayUrl(p),
         };
       });
     if (plans.length === 0) return null;

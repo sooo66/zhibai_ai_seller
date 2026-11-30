@@ -5,6 +5,7 @@ import {
   findOrdersByEmailAndPasswordHash,
   getProductById,
 } from "../../../lib/db";
+import { readOrderSecret } from "../../../lib/order-secret";
 import { hashQueryPassword } from "../../../lib/query-password";
 import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
 
@@ -13,7 +14,7 @@ export const prerender = false;
 const schema = z.union([
   z.object({
     mode: z.literal("list").optional(),
-    email: z.string().email(),
+    email: z.email().max(254),
     queryPassword: z.string().min(6).max(12),
   }),
   z.object({
@@ -23,13 +24,6 @@ const schema = z.union([
   }),
 ]);
 
-function clientIp(request: Request) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "local"
-  );
-}
 
 function serializeOrder(order: {
   order_no: string;
@@ -56,18 +50,18 @@ function serializeOrder(order: {
     paymentStatus: order.payment_status,
     fulfillStatus: order.fulfill_status,
     fulfillType: product?.fulfill_type || "card",
-    deliverSecret: order.deliver_secret,
-    fulfillError: order.fulfill_error,
+    deliverSecret: order.payment_status === "paid" && order.fulfill_status === "done" ? readOrderSecret(order) : null,
+    fulfillError: order.fulfill_error ? "发货暂未完成，请联系客服。" : null,
     createdAt: order.created_at,
     paidAt: order.paid_at,
     fulfilledAt: order.fulfilled_at,
   };
 }
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
   try {
     const body = schema.parse(await request.json());
-    const ip = clientIp(request);
+    const ip = clientAddress;
     const idPart =
       "email" in body ? body.email : "orderNo" in body ? body.orderNo : "x";
     const key = clientKey(ip, idPart);

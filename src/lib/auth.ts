@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { AstroCookies } from "astro";
 import {
   consumeEmailOtp,
+  getDb,
   countOtpsForEmailInLastHour,
   countOtpsSentToday,
   createEmailOtp,
@@ -26,11 +27,11 @@ export const OTP_MAX_ATTEMPTS = 5;
 export const SESSION_TTL_DAYS = 90;
 
 function authSecret() {
-  return (
-    env("SESSION_SECRET") ||
-    env("QUERY_PASSWORD_PEPPER") ||
-    env("ADMIN_PASSWORD", "magfield-dev-session-secret")
-  );
+  const secret = env("SESSION_SECRET") || env("QUERY_PASSWORD_PEPPER");
+  if (import.meta.env.PROD && (secret.length < 32 || secret.startsWith("change-me"))) {
+    throw new Error("登录服务未配置");
+  }
+  return secret || "magfield-dev-session-secret";
 }
 
 function hashValue(purpose: string, raw: string) {
@@ -54,7 +55,7 @@ function parseSqliteUtc(ts: string): number {
 }
 
 function shouldUseSecureCookie() {
-  return env("APP_BASE_URL", "").startsWith("https://");
+  return import.meta.env.PROD || env("APP_BASE_URL", "").startsWith("https://");
 }
 
 export function normalizeEmail(raw: string) {
@@ -68,39 +69,41 @@ export async function requestEmailOtp(rawEmail: string): Promise<
   SendOtpResult & { cooldownSec: number; ttlMinutes: number }
 > {
   const email = normalizeEmail(rawEmail);
-  const latest = getLatestOtpForEmail(email);
-  if (latest) {
-    const elapsedSec = Math.floor((Date.now() - parseSqliteUtc(latest.created_at)) / 1000);
-    if (Number.isFinite(elapsedSec) && elapsedSec >= 0 && elapsedSec < OTP_COOLDOWN_SECONDS) {
-      const wait = OTP_COOLDOWN_SECONDS - elapsedSec;
-      throw new Error(`发送过于频繁，请 ${wait} 秒后再试`);
-    }
-  }
-
-  if (countOtpsForEmailInLastHour(email) >= OTP_MAX_PER_EMAIL_PER_HOUR) {
-    throw new Error("该邮箱 1 小时内获取验证码次数已达上限，请稍后再试");
-  }
-
-  const dailyLimit = Number(env("OTP_DAILY_LIMIT", "80"));
-  if (Number.isFinite(dailyLimit) && dailyLimit > 0 && countOtpsSentToday() >= dailyLimit) {
-    throw new Error("今日全站验证码发送已达安全上限，请稍后再试或联系客服");
-  }
-
   const code = String(crypto.randomInt(100000, 1000000));
-  const codeHash = hashOtpCode(email, code);
+  const db = getDb();
+  const otpId = db.transaction(() => {
+    const latest = getLatestOtpForEmail(email);
+    if (latest) {
+      const elapsedSec = Math.floor((Date.now() - parseSqliteUtc(latest.created_at)) / 1000);
+      if (Number.isFinite(elapsedSec) && elapsedSec >= 0 && elapsedSec < OTP_COOLDOWN_SECONDS) {
+        const wait = OTP_COOLDOWN_SECONDS - elapsedSec;
+        throw new Error(`发送过于频繁，请 ${wait} 秒后再试`);
+      }
+    }
 
-  // Dispatch email first so failed sends do not burn cooldown or quota
-  const result = await sendOtpEmail({
-    to: email,
-    code,
-    ttlMinutes: OTP_TTL_MINUTES,
-  });
+    if (countOtpsForEmailInLastHour(email) >= OTP_MAX_PER_EMAIL_PER_HOUR) {
+      throw new Error("该邮箱 1 小时内获取验证码次数已达上限，请稍后再试");
+    }
 
-  createEmailOtp({
-    email,
-    codeHash,
-    ttlMinutes: OTP_TTL_MINUTES,
-  });
+    const dailyLimit = Number(env("OTP_DAILY_LIMIT", "80"));
+    if (Number.isFinite(dailyLimit) && dailyLimit > 0 && countOtpsSentToday() >= dailyLimit) {
+      throw new Error("今日全站验证码发送已达安全上限，请稍后再试或联系客服");
+    }
+
+    return createEmailOtp({ email, codeHash: hashOtpCode(email, code), ttlMinutes: OTP_TTL_MINUTES });
+  }).immediate();
+
+  let result: SendOtpResult;
+  try {
+    result = await sendOtpEmail({ to: email, code, ttlMinutes: OTP_TTL_MINUTES });
+  } catch (error) {
+    // Failed sends still count toward the abuse limit.
+    consumeEmailOtp(otpId);
+    throw error;
+  }
+
+  db.prepare(`UPDATE email_otps SET consumed_at = datetime('now')
+    WHERE email = ? COLLATE NOCASE AND id < ? AND consumed_at IS NULL`).run(email, otpId);
 
   return {
     ...result,
@@ -123,36 +126,33 @@ export function verifyEmailOtpAndLogin(input: {
     throw new Error("请输入 6 位数字验证码");
   }
 
-  const otp = getActiveOtpForEmail(email);
-  if (!otp) {
-    throw new Error("验证码已过期或不存在，请重新获取");
-  }
-  if (otp.attempts >= OTP_MAX_ATTEMPTS) {
-    consumeEmailOtp(otp.id);
-    throw new Error("验证码错误次数过多，请重新获取");
-  }
+  const result = getDb().transaction(() => {
+    const otp = getActiveOtpForEmail(email);
+    if (!otp) return { error: "验证码已过期或不存在，请重新获取" };
+    if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+      consumeEmailOtp(otp.id);
+      return { error: "验证码错误次数过多，请重新获取" };
+    }
 
-  const expected = hashOtpCode(email, code);
-  const a = Buffer.from(expected);
-  const b = Buffer.from(otp.code_hash);
-  const ok = a.length === b.length && crypto.timingSafeEqual(a, b);
-  if (!ok) {
-    incrementOtpAttempts(otp.id);
-    const left = Math.max(0, OTP_MAX_ATTEMPTS - (otp.attempts + 1));
-    throw new Error(
-      left > 0
-        ? `验证码不正确，还可重试 ${left} 次`
-        : "验证码错误次数过多，请重新获取",
-    );
-  }
+    const expected = Buffer.from(hashOtpCode(email, code));
+    const stored = Buffer.from(otp.code_hash);
+    if (expected.length !== stored.length || !crypto.timingSafeEqual(expected, stored)) {
+      incrementOtpAttempts(otp.id);
+      const left = OTP_MAX_ATTEMPTS - otp.attempts - 1;
+      return { error: left > 0 ? `验证码不正确，还可重试 ${left} 次` : "验证码错误次数过多，请重新获取" };
+    }
 
-  consumeEmailOtp(otp.id);
-  const user = upsertUserByEmail(email);
+    if (!consumeEmailOtp(otp.id)) return { error: "验证码已使用，请重新获取" };
+    return { user: upsertUserByEmail(email) };
+  }).immediate();
+  if (!result.user) throw new Error(result.error);
+  const user = result.user;
   issueSessionCookie(user.id, input.cookies);
   return user;
 }
 
 export function issueSessionCookie(userId: number, cookies: AstroCookies) {
+  clearSessionCookie(cookies);
   const rawToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashSessionToken(rawToken);
   insertUserSession({

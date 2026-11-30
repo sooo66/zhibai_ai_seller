@@ -3,9 +3,9 @@
 
 <section class="hero" aria-labelledby="hero-heading" data-magfield-hero>
   <div class="hero-copy">
-    <h1 id="hero-heading">全球 AI 订阅，<br class="br-desktop" />卡密与成品号即买即取</h1>
+    <h1 id="hero-heading">全球 AI 订阅，<br class="br-desktop" />卡密、成品号与代充</h1>
     <p>
-      无需注册账号。选定官方套餐并设置查单密码，付款后在本页与历史订单随时取货。
+      选套餐、验证邮箱，付款后按套餐说明发货。发货内容可在历史订单查看。
     </p>
   </div>
 
@@ -172,6 +172,7 @@
 
 <style>
   .hero {
+    color-scheme: light;
     display: grid;
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
     gap: 1.5rem;
@@ -336,6 +337,27 @@
     }
   }
 
+  @media (prefers-color-scheme: dark) {
+    .polar-lines line,
+    .polar-lines path,
+    .field-line,
+    .field-arrows path,
+    .flux-pulse {
+      forced-color-adjust: none;
+    }
+
+    .polar-lines line,
+    .polar-lines path {
+      stroke: #64748b;
+      opacity: 0.65;
+    }
+
+    .field-line,
+    .field-arrows path {
+      stroke: var(--foreground);
+    }
+  }
+
   @media (max-width: 820px) {
     .hero {
       grid-template-columns: 1fr;
@@ -353,7 +375,7 @@
     }
 
     .dipole-svg {
-      width: min(72%, 250px);
+      width: min(48%, 156px);
     }
 
     .hero-copy p {

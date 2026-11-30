@@ -1,6 +1,9 @@
+/// <reference types="vite/client" />
+
 export function env(key: string, fallback = "") {
-  const fromProcess = typeof process !== "undefined" ? process.env[key] : undefined;
-  const fromMeta = (import.meta.env as Record<string, string | undefined>)[key];
-  const value = fromProcess || fromMeta;
-  return value === undefined || value === null || value === "" ? fallback : String(value);
+  return process.env[key] || (import.meta.env as Record<string, string | undefined> | undefined)?.[key] || fallback;
+}
+
+export function devToolsEnabled() {
+  return import.meta.env.DEV && env("ALLOW_PAYMENT_SIMULATE") === "1";
 }
