@@ -50,19 +50,27 @@ export type Shop16688OrderDetail = Shop16688OrderSummary & {
   manual_instruction?: string;
 };
 
+function normalizeShop16688Origin(url: string): string {
+  return url
+    .trim()
+    .replace(/^https?:\/\/(?:www\.)?16688\.com\.cn(?=\/|$)/i, "https://www.16688.store")
+    .replace(/^https?:\/\/16688\.store(?=\/|$)/i, "https://www.16688.store");
+}
+
 function getShop16688Config() {
   return {
-    baseUrl: env("SHOP16688_BASE_URL", "https://www.16688.com.cn/openApi").replace(
-      /\/$/,
-      "",
-    ),
+    baseUrl: normalizeShop16688Origin(
+      env("SHOP16688_BASE_URL", "https://www.16688.store/openApi"),
+    ).replace(/\/$/, ""),
     appId: env("SHOP16688_APP_ID"),
     secret: env("SHOP16688_APP_SECRET"),
-    shopUrl: env("SHOP16688_SHOP_URL").trim(),
-    goodsUrlTemplate: env(
-      "SHOP16688_GOODS_URL_TEMPLATE",
-      "https://www.16688.com.cn/goods/{goods_no}",
-    ).trim(),
+    shopUrl: normalizeShop16688Origin(env("SHOP16688_SHOP_URL")),
+    goodsUrlTemplate: normalizeShop16688Origin(
+      env(
+        "SHOP16688_GOODS_URL_TEMPLATE",
+        "https://www.16688.store/goods/{goods_no}",
+      ),
+    ),
   };
 }
 
@@ -74,18 +82,20 @@ export function isShop16688ApiConfigured() {
 /**
  * Resolves the direct 16688 payment/product URL for a product:
  * 1. Explicit per-product `shop16688_url` (set in DB/admin)
- * 2. `SHOP16688_GOODS_URL_TEMPLATE` with `{goods_no}` placeholder (e.g. https://.../goods/{goods_no})
+ * 2. `SHOP16688_GOODS_URL_TEMPLATE` with `{goods_no}` placeholder (e.g. https://www.16688.store/goods/{goods_no})
  * 3. Fallback `SHOP16688_SHOP_URL` (storefront URL)
  */
 export function resolveShop16688PayUrl(product?: Pick<Product, "shop16688_url" | "shop16688_goods_no"> | null): string {
   const cfg = getShop16688Config();
   if (product?.shop16688_url?.trim()) {
-    return product.shop16688_url.trim();
+    return normalizeShop16688Origin(product.shop16688_url);
   }
   if (product?.shop16688_goods_no?.trim() && cfg.goodsUrlTemplate) {
-    return cfg.goodsUrlTemplate.replaceAll(
-      "{goods_no}",
-      encodeURIComponent(product.shop16688_goods_no.trim()),
+    return normalizeShop16688Origin(
+      cfg.goodsUrlTemplate.replaceAll(
+        "{goods_no}",
+        encodeURIComponent(product.shop16688_goods_no.trim()),
+      ),
     );
   }
   return cfg.shopUrl || "";

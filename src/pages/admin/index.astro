@@ -159,7 +159,7 @@ const exceptionCount = orders.filter(
           <input type="text" class="cell-input goods-no-input" placeholder="G10001" value="${esc(p.shop16688_goods_no || "")}" data-id="${p.id}" />
         </td>
         <td>
-          <input type="url" class="cell-input url-input" placeholder="https://www.16688.com.cn/..." value="${esc(p.shop16688_url || "")}" data-id="${p.id}" />
+          <input type="url" class="cell-input url-input" placeholder="https://www.16688.store/..." value="${esc(p.shop16688_url || "")}" data-id="${p.id}" />
         </td>
         <td class="tabular">
           ${(voucherStats[p.slug]?.available || 0)} 可用 / ${(voucherStats[p.slug]?.redeemed || 0)} 已兑

@@ -13,11 +13,11 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const baseUrl = (process.env.SHOP16688_BASE_URL || "https://www.16688.com.cn/openApi").replace(/\/$/, "");
+const baseUrl = (process.env.SHOP16688_BASE_URL || "https://www.16688.store/openApi").replace(/\/$/, "");
 const appId = process.env.SHOP16688_APP_ID || "";
 const secret = process.env.SHOP16688_APP_SECRET || "";
 const goodsUrlTemplate = (
-  process.env.SHOP16688_GOODS_URL_TEMPLATE || "https://www.16688.com.cn/goods/{goods_no}"
+  process.env.SHOP16688_GOODS_URL_TEMPLATE || "https://www.16688.store/goods/{goods_no}"
 ).trim();
 const appBaseUrl = (process.env.APP_BASE_URL || "https://magfieldai.top").replace(/\/$/, "");
 const dbPath = path.resolve(process.cwd(), process.env.DATABASE_PATH || "./data/zhibai.db");

@@ -439,6 +439,9 @@ const isOwnerSession =
   const alipayStockMsg = document.getElementById("alipay-stock-msg");
 
   let orderBlockedReason = stockOutBanner && !stockOutBanner.hidden ? "oos" : "";
+  // SSR just checked live stock on page load; keep refreshing in background every 10s while open
+  let lastStockCheckedAt = Date.now();
+  let stockTimer: ReturnType<typeof setInterval> | undefined;
 
   function applyStockDisplay(inStock: boolean, stockCount: number | null) {
     if (!liveStockEl) return;
@@ -458,6 +461,7 @@ const isOwnerSession =
 
   function blockPaymentUI(reason: "oos" | "expired") {
     orderBlockedReason = reason;
+    if (stockTimer) clearInterval(stockTimer);
     if (reason === "oos" && stockOutBanner) stockOutBanner.hidden = false;
     if (reason === "expired" && expiredBanner) expiredBanner.hidden = false;
     if (alipayLink) {
@@ -479,6 +483,7 @@ const isOwnerSession =
       );
       if (!res.ok) return { ok: true };
       const data = await res.json();
+      lastStockCheckedAt = Date.now();
       applyStockDisplay(Boolean(data.inStock), data.stockCount ?? null);
       if (data.expired) {
         blockPaymentUI("expired");
@@ -497,9 +502,29 @@ const isOwnerSession =
     }
   }
 
+  if (
+    !orderBlockedReason &&
+    (root?.dataset.paymentStatus === "pending" || root?.dataset.paymentStatus === "confirming")
+  ) {
+    stockTimer = setInterval(() => {
+      if (phase === "pay" && !orderBlockedReason && document.visibilityState === "visible") {
+        void verifyStockBeforePay();
+      }
+    }, 10_000);
+  }
+
   alipayLink?.addEventListener("click", async (e) => {
+    if (orderBlockedReason) {
+      e.preventDefault();
+      return;
+    }
+    // If live stock was just verified (<15s ago), let native <a target="_blank"> navigate directly
+    // so iOS Safari / WeChat / mobile popup blockers never block the jump!
+    if (Date.now() - lastStockCheckedAt < 15_000) {
+      return;
+    }
+
     e.preventDefault();
-    if (orderBlockedReason) return;
     const payUrl = alipayLink.dataset.payUrl || alipayLink.getAttribute("href") || "";
     if (!payUrl) return;
 
@@ -521,7 +546,7 @@ const isOwnerSession =
     alipayLink.textContent = origText;
     const opened = window.open(payUrl, "_blank", "noopener,noreferrer");
     if (!opened && alipayStockMsg) {
-      alipayStockMsg.innerHTML = `库存充足！若浏览器拦截了新窗口，请 <a href="${payUrl}" target="_blank" rel="noopener noreferrer">点此直接打开收银台 ↗</a>`;
+      alipayStockMsg.innerHTML = `库存充足！请再次点击上方按钮，或 <a href="${payUrl}" target="_blank" rel="noopener noreferrer">点此直接打开收银台 ↗</a>`;
       alipayStockMsg.hidden = false;
     }
   });
