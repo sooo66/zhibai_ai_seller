@@ -77,7 +77,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       );
     }
 
-    const updated = await confirmPaidAndFulfill(existing.order_no);
+    const updated = (await confirmPaidAndFulfill(existing.order_no)) ?? existing;
     if (updated.fulfill_status === "error") {
       recordFail(rateKey, 5 * 60_000);
     }
