@@ -43,7 +43,7 @@ async function postForm(path: string, data: Dict = {}) {
     },
     body,
     cache: "no-store",
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(20_000),
   });
   const text = await res.text();
   try {
@@ -61,12 +61,21 @@ export async function daituConnect() {
   return postForm("/shared/authentication/connect");
 }
 
+function makeDaituQueryPassword(requestNo: string) {
+  return `mf${crypto
+    .createHash("sha256")
+    .update(`daitu-pwd:${requestNo}`)
+    .digest("hex")
+    .slice(0, 10)}`;
+}
+
 export async function daituTrade(input: {
   sharedCode: string;
   race?: string;
   num?: number;
   contact: string;
   requestNo: string;
+  password?: string;
 }) {
   const { dryRun } = getConfig();
   if (dryRun) {
@@ -81,11 +90,20 @@ export async function daituTrade(input: {
       },
     };
   }
+  const reqNo =
+    input.requestNo.length > 16
+      ? `Z${input.requestNo.slice(-15)}`
+      : input.requestNo;
+  const password =
+    input.password && input.password.trim().length >= 6
+      ? input.password.trim()
+      : makeDaituQueryPassword(input.requestNo);
   const payload: Dict = {
     shared_code: input.sharedCode,
     num: input.num ?? 1,
     contact: input.contact,
-    request_no: input.requestNo.slice(0, 16),
+    password,
+    request_no: reqNo,
     device: 0,
   };
   if (input.race?.trim()) {

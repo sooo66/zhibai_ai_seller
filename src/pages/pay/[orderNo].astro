@@ -151,6 +151,61 @@ const isOwnerSession =
       ) : null
     }
 
+    {
+      isAlipay16688 && order.payment_status === "expired" ? (
+        <div class="alipay-flow-card" data-testid="alipay-expired-redeem">
+          <div class="alipay-step" data-testid="txid-box">
+            <span class="alipay-step-tag">如您已完成扫码付款并拿到「MF-」提货码，仍可在此粘贴兑换</span>
+            <form id="voucher-form" data-testid="voucher-form">
+              <input
+                name="voucherCode"
+                required
+                minlength="8"
+                placeholder="粘贴收银台发放的提货码（如 MF-ABCD-EFGH-JKLM）"
+                autocomplete="off"
+                spellcheck="false"
+                data-testid="voucher-input"
+              />
+              <button type="submit" class="btn btn-primary" data-testid="voucher-submit">
+                立即兑换发货
+              </button>
+            </form>
+            <p id="voucher-error" class="error" hidden data-testid="voucher-error"></p>
+          </div>
+        </div>
+      ) : null
+    }
+
+    <!-- Paid-but-Fulfill-Error Recovery Card -->
+    <div
+      id="retry-fulfill-card"
+      class="retry-fulfill-card"
+      data-testid="retry-fulfill-card"
+      hidden={!(order.payment_status === "paid" && order.fulfill_status === "error")}
+    >
+      <div class="retry-head">
+        <span class="retry-badge">已核验付款 · 无需重复支付或重新粘贴提货码</span>
+        <h2>上游自动出卡遇到临时异常</h2>
+        <p class="retry-desc" id="retry-fulfill-reason">
+          {order.fulfill_error
+            ? `上游提示：${order.fulfill_error}。请点击下方按钮重新提取发货。`
+            : "您的付款与提货码已核验成功，请点击下方按钮重新提取正式卡密 / 成品号。"}
+        </p>
+      </div>
+      <div class="retry-actions">
+        <button
+          type="button"
+          class="btn btn-primary"
+          id="retry-fulfill-btn"
+          data-testid="retry-fulfill-btn"
+        >
+          ↻ 重新提取发货
+        </button>
+        <span class="retry-tip">若多次重试仍异常，请带订单号联系 support@magfieldai.top</span>
+      </div>
+      <p id="retry-fulfill-error" class="error" hidden></p>
+    </div>
+
     <!-- Delivery Result + Built-in Usage Tutorial (shown automatically once paid & fulfilled) -->
     <div id="deliver-panel" class="deliver" hidden data-testid="deliver-panel">
       <div class="deliver-head">
@@ -620,8 +675,21 @@ const isOwnerSession =
     const guideBadge = document.getElementById("guide-stage-badge");
     if (guideBadge) guideBadge.textContent = "立即按以下 3 步激活";
     document.querySelector<HTMLElement>("[data-testid=alipay-cta-box]")?.setAttribute("hidden", "");
+    document.querySelector<HTMLElement>("[data-testid=alipay-expired-redeem]")?.setAttribute("hidden", "");
+    document.querySelector<HTMLElement>("[data-testid=retry-fulfill-card]")?.setAttribute("hidden", "");
     document.querySelector<HTMLElement>("[data-testid=txid-box]")?.setAttribute("hidden", "");
     document.querySelector<HTMLElement>("[data-testid=simulate-box]")?.setAttribute("hidden", "");
+  }
+
+  function showRetryFulfillCard(reason?: string | null) {
+    const card = document.getElementById("retry-fulfill-card");
+    const reasonEl = document.getElementById("retry-fulfill-reason");
+    if (card) card.hidden = false;
+    if (reasonEl && reason) {
+      reasonEl.textContent = `上游提示：${reason}。您的付款 / 提货码已核验成功（无需重复支付），可点击下方按钮重新提取。`;
+    }
+    document.querySelector<HTMLElement>("[data-testid=alipay-cta-box]")?.setAttribute("hidden", "");
+    document.querySelector<HTMLElement>("[data-testid=alipay-expired-redeem]")?.setAttribute("hidden", "");
   }
 
   async function refreshPayment(force = false) {
@@ -660,7 +728,8 @@ const isOwnerSession =
               "支付与发货已完成。请前往顶部「历史订单」使用下单邮箱验证查看发货内容。";
             if (pollTimer) clearInterval(pollTimer);
           } else if (data.fulfillStatus === "error") {
-            pollMsg.textContent = data.fulfillError || "发货异常，请联系客服或稍后在历史订单查看。";
+            pollMsg.textContent = data.fulfillError || "发货异常，可点击下方按钮重新提取，或联系客服。";
+            showRetryFulfillCard(data.fulfillError);
             if (pollTimer) clearInterval(pollTimer);
           } else {
             pollMsg.textContent = "支付成功，正在提取发货内容…";
@@ -685,6 +754,59 @@ const isOwnerSession =
   document.querySelector("[data-testid=manual-refresh]")?.addEventListener("click", () => {
     pollCount = 0;
     refreshPayment(true);
+  });
+
+  const retryFulfillBtn = document.getElementById("retry-fulfill-btn") as HTMLButtonElement | null;
+  const retryFulfillErr = document.getElementById("retry-fulfill-error");
+  retryFulfillBtn?.addEventListener("click", async () => {
+    if (!orderNo) return;
+    if (retryFulfillErr) retryFulfillErr.hidden = true;
+    retryFulfillBtn.disabled = true;
+    retryFulfillBtn.textContent = "正在重新提取发货…";
+    try {
+      const res = await fetch("/api/orders/retry-fulfill", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ orderNo }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        if (retryFulfillErr) {
+          retryFulfillErr.textContent = data.error || "重新提取失败，请稍后重试";
+          retryFulfillErr.hidden = false;
+        }
+        return;
+      }
+      if (statusEl) statusEl.textContent = data.paymentStatusLabel || "已付款";
+      if (fulfillEl) fulfillEl.textContent = fulfillLabel(data.fulfillStatus);
+      if (data.fulfillStatus === "done" && data.deliverSecret) {
+        if (pollMsg) {
+          pollMsg.hidden = false;
+          pollMsg.textContent = "发货完成！正式内容已显示在下方，并已同步发送至您的邮箱。";
+        }
+        showDeliver(data);
+      } else if (data.fulfillStatus === "done" && !data.deliverSecret) {
+        if (pollMsg) {
+          pollMsg.hidden = false;
+          pollMsg.textContent = "发货完成！请点击顶部「历史订单」用下单邮箱登录后查看发货内容。";
+        }
+        document.getElementById("retry-fulfill-card")?.setAttribute("hidden", "");
+      } else if (data.fulfillStatus === "error") {
+        showRetryFulfillCard(data.fulfillError);
+        if (retryFulfillErr) {
+          retryFulfillErr.textContent = data.fulfillError || "上游出卡仍异常，请联系客服 support@magfieldai.top";
+          retryFulfillErr.hidden = false;
+        }
+      }
+    } catch {
+      if (retryFulfillErr) {
+        retryFulfillErr.textContent = "网络异常，请稍后重试";
+        retryFulfillErr.hidden = false;
+      }
+    } finally {
+      retryFulfillBtn.disabled = false;
+      retryFulfillBtn.textContent = "↻ 重新提取发货";
+    }
   });
 
   document.querySelector("[data-testid=simulate-pay]")?.addEventListener("click", async () => {
@@ -742,6 +864,13 @@ const isOwnerSession =
           pollMsg.textContent = "提货码验证通过，正式内容已发放！";
         }
         showDeliver(data);
+        if (pollTimer) clearInterval(pollTimer);
+      } else if (data.fulfillStatus === "error") {
+        if (pollMsg) {
+          pollMsg.hidden = false;
+          pollMsg.textContent = data.fulfillError || "提货码已核验成功，上游出卡遇到临时异常。";
+        }
+        showRetryFulfillCard(data.fulfillError);
         if (pollTimer) clearInterval(pollTimer);
       } else {
         pollCount = 0;
@@ -920,10 +1049,58 @@ const isOwnerSession =
   }
 
   .alipay-flow-card[hidden],
+  .retry-fulfill-card[hidden],
   .txid-box[hidden],
   .sim-box[hidden],
   .deliver[hidden] {
     display: none;
+  }
+
+  .retry-fulfill-card {
+    margin-top: 1.25rem;
+    padding: 1.25rem 1.35rem;
+    border-radius: 1.05rem;
+    border: 1px solid #fcd34d;
+    background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .retry-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.22rem 0.65rem;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 0.74rem;
+    font-weight: 600;
+  }
+
+  .retry-head h2 {
+    margin: 0.55rem 0 0;
+    font-size: 1.08rem;
+    color: var(--foreground);
+  }
+
+  .retry-desc {
+    margin: 0.4rem 0 0;
+    font-size: 0.86rem;
+    color: #78350f;
+    line-height: 1.55;
+  }
+
+  .retry-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+
+  .retry-tip {
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
   }
 
   .alipay-step {

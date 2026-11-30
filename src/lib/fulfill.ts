@@ -38,6 +38,9 @@ export async function confirmPaidAndFulfill(orderNo: string) {
       requestNo: fresh.order_no,
     });
     if (result.code !== 200) {
+      console.error(
+        `[fulfill] daituTrade failed order=${orderNo} code=${result.code} msg=${result.msg || ""}`,
+      );
       return markOrderFulfillResult(orderNo, {
         fulfill_status: "error",
         fulfill_error: result.msg || `带土返回 code=${result.code}`,
@@ -45,17 +48,27 @@ export async function confirmPaidAndFulfill(orderNo: string) {
     }
     const data = (result.data || {}) as {
       tradeNo?: string;
+      trade_no?: string;
       secret?: string | null;
+      card?: string | null;
+      cards?: string[] | null;
     };
+    const upstreamTradeNo = data.tradeNo || data.trade_no || null;
+    const rawSecret =
+      data.secret ||
+      data.card ||
+      (Array.isArray(data.cards) && data.cards.length > 0
+        ? data.cards.join("\n")
+        : null);
     const fallbackSecret =
       product.fulfill_type === "manual"
-        ? `已生成人工代充订单${data.tradeNo ? `（上游单号：${data.tradeNo}）` : ""}，请携带本订单号联系客服（support@magfieldai.top）协助完成自有账号代充。`
+        ? `已生成人工代充订单${upstreamTradeNo ? `（上游单号：${upstreamTradeNo}）` : ""}，请携带本订单号联系客服（support@magfieldai.top）协助完成自有账号代充。`
         : "已下单，请稍后查单或联系客服";
-    const deliverSecret = data.secret || fallbackSecret;
+    const deliverSecret = rawSecret || fallbackSecret;
 
     const updated = markOrderFulfillResult(orderNo, {
       fulfill_status: "done",
-      daitu_trade_no: data.tradeNo || null,
+      daitu_trade_no: upstreamTradeNo,
       deliver_secret: deliverSecret,
       fulfill_error: null,
     });
