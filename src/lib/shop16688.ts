@@ -85,20 +85,29 @@ export function isShop16688ApiConfigured() {
  * 2. `SHOP16688_GOODS_URL_TEMPLATE` with `{goods_no}` placeholder (e.g. https://www.16688.store/goods/{goods_no})
  * 3. Fallback `SHOP16688_SHOP_URL` (storefront URL)
  */
+function verifiedShopUrl(value: string) {
+  try {
+    const url = new URL(normalizeShop16688Origin(value));
+    return url.origin === "https://www.16688.store" && !url.username && !url.password ? url.href : "";
+  } catch {
+    return "";
+  }
+}
+
 export function resolveShop16688PayUrl(product?: Pick<Product, "shop16688_url" | "shop16688_goods_no"> | null): string {
   const cfg = getShop16688Config();
   if (product?.shop16688_url?.trim()) {
-    return normalizeShop16688Origin(product.shop16688_url);
+    return verifiedShopUrl(product.shop16688_url);
   }
   if (product?.shop16688_goods_no?.trim() && cfg.goodsUrlTemplate) {
-    return normalizeShop16688Origin(
+    return verifiedShopUrl(
       cfg.goodsUrlTemplate.replaceAll(
         "{goods_no}",
         encodeURIComponent(product.shop16688_goods_no.trim()),
       ),
     );
   }
-  return cfg.shopUrl || "";
+  return verifiedShopUrl(cfg.shopUrl);
 }
 
 export function isAlipay16688Enabled() {
@@ -276,12 +285,6 @@ export async function shop16688ListOrders(params: {
 
 export async function shop16688GetOrderInfo(tradeNo: string) {
   return shop16688Call<Shop16688OrderDetail>("order", "info", {
-    trade_no: tradeNo.trim(),
-  });
-}
-
-export async function shop16688DeliverOrder(tradeNo: string) {
-  return shop16688Call<{ trade_no: string; status: number }>("order", "deliver", {
     trade_no: tradeNo.trim(),
   });
 }

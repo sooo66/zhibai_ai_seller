@@ -1,4 +1,4 @@
-import { env } from "./env";
+import { env, devToolsEnabled } from "./env";
 
 export type SendOtpResult = {
   delivery: "resend" | "dev";
@@ -6,7 +6,7 @@ export type SendOtpResult = {
 };
 
 function canDevEcho() {
-  return env("OTP_DEV_ECHO") === "1" || env("ALLOW_PAYMENT_SIMULATE") === "1";
+  return import.meta.env.DEV && (env("OTP_DEV_ECHO") === "1" || devToolsEnabled());
 }
 
 function escapeHtml(s: string) {
@@ -103,8 +103,6 @@ export async function sendOrderFulfilledEmail(input: {
   to: string;
   orderNo: string;
   productName: string;
-  deliverSecret: string;
-  fulfillType: "card" | "account" | "manual";
 }) {
   const apiKey = env("RESEND_API_KEY");
   if (!apiKey) return;
@@ -112,37 +110,8 @@ export async function sendOrderFulfilledEmail(input: {
   const from = env("MAIL_FROM", `${brand} <noreply@connect.magfieldai.top>`);
   const baseUrl = env("APP_BASE_URL", "https://magfieldai.top").replace(/\/$/, "");
 
-  const label =
-    input.fulfillType === "account"
-      ? "成品账号资料"
-      : input.fulfillType === "manual"
-        ? "人工代充凭据"
-        : "充值卡密与说明";
-
-  const subject = `[${brand}] 订单 ${input.orderNo} 已发货 · ${input.productName}`;
-  const text = [
-    `您的订单已支付并完成发货：`,
-    `订单号：${input.orderNo}`,
-    `商品：${input.productName}`,
-    ``,
-    `${label}：`,
-    input.deliverSecret,
-    ``,
-    `您也可以随时前往 ${baseUrl}/orders 查看全部历史订单。`,
-  ].join("\n");
-
-  const html = `
-    <div style="font-family:-apple-system,BlinkMacSystemFont,'Inter','PingFang SC',sans-serif;max-width:520px;margin:0 auto;padding:28px 24px;color:#0f172a;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;">
-      <p style="margin:0 0 10px;font-size:13px;font-weight:600;color:#2563eb;">${escapeHtml(brand)}</p>
-      <h1 style="margin:0 0 12px;font-size:19px;font-weight:600;">订单已发货</h1>
-      <p style="margin:0 0 16px;font-size:14px;color:#475569;">订单号：<code>${escapeHtml(input.orderNo)}</code><br/>套餐：<strong>${escapeHtml(input.productName)}</strong></p>
-      <div style="margin:0 0 18px;padding:14px 16px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-        <div style="font-size:12px;color:#64748b;margin-bottom:8px;">${escapeHtml(label)}</div>
-        <pre style="margin:0;white-space:pre-wrap;word-break:break-all;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;color:#0f172a;">${escapeHtml(input.deliverSecret)}</pre>
-      </div>
-      <p style="margin:0;font-size:12px;color:#64748b;">随时可访问 <a href="${escapeHtml(baseUrl)}/orders" style="color:#2563eb;">历史订单</a> 使用此邮箱找回全部记录。</p>
-    </div>
-  `.trim();
+  const subject = `[${brand}] 订单 ${input.orderNo} 已发货`;
+  const text = `订单 ${input.orderNo}（${input.productName}）已发货。请使用下单邮箱登录 ${baseUrl}/orders 查看发货内容。`;
 
   try {
     const res = await fetch("https://api.resend.com/emails", {
@@ -156,7 +125,6 @@ export async function sendOrderFulfilledEmail(input: {
         to: [input.to],
         subject,
         text,
-        html,
       }),
       signal: AbortSignal.timeout(10_000),
     });

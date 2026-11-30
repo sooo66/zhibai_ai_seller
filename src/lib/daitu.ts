@@ -7,7 +7,7 @@ function getConfig() {
   const baseUrl = env("DAITU_BASE_URL", "https://daituai.cc").replace(/\/$/, "");
   const appId = env("DAITU_APP_ID");
   const appKey = env("DAITU_APP_KEY");
-  const dryRun = env("DAITU_FULFILL_DRY_RUN") === "1";
+  const dryRun = import.meta.env.DEV && env("DAITU_FULFILL_DRY_RUN") === "1";
   return { baseUrl, appId, appKey, dryRun };
 }
 
@@ -76,6 +76,7 @@ export async function daituTrade(input: {
   contact: string;
   requestNo: string;
   password?: string;
+  sampleType?: "card" | "account" | "manual";
 }) {
   const { dryRun } = getConfig();
   if (dryRun) {
@@ -85,7 +86,11 @@ export async function daituTrade(input: {
       data: {
         tradeNo: `DRY${input.requestNo}`,
         amount: "0.00",
-        secret: `DRY-RUN-SECRET-${input.sharedCode}${input.race ? `-${input.race}` : ""}`,
+        secret: input.sampleType === "account"
+          ? "示例账号：demo@example.invalid\n密码：sample-password\n辅助邮箱：recovery@example.invalid"
+          : input.sampleType === "manual"
+            ? "示例人工代充订单。请在演示中核对订单号与客服说明。"
+            : "示例卡密：DEMO-0000-0000\n请按页面的使用说明兑换。",
         stock: "999",
       },
     };

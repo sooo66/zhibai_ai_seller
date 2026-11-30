@@ -210,7 +210,9 @@ const sessionUser = getSessionUser(Astro.cookies);
       padding-inline: 1rem;
     }
     .nav {
-      gap: 0.9rem;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0.35rem 0.9rem;
     }
     .nav-user-email {
       max-width: 7.5rem;

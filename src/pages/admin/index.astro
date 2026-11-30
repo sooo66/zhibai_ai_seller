@@ -30,7 +30,7 @@ try {
 }
 
 const productsJson = JSON.stringify(products);
-const ordersJson = JSON.stringify(orders);
+const ordersJson = JSON.stringify(orders.map(({ deliver_secret, query_password_hash, ...order }) => order));
 const voucherStatsJson = JSON.stringify(voucherStats);
 const exceptionCount = orders.filter(
   (o) =>
@@ -187,7 +187,7 @@ const exceptionCount = orders.filter(
           o.fulfill_status === "error" ||
           o.payment_status === "expired";
         const retry =
-          o.payment_status === "paid" || o.payment_status === "manual_review"
+          o.payment_status === "paid"
             ? `<button type="button" class="retry-btn" data-order="${esc(o.order_no)}" data-testid="retry-${esc(o.order_no)}">重试履约</button>`
             : "";
         const payAmt =

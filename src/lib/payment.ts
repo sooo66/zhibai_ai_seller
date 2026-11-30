@@ -40,9 +40,9 @@ export function getUsdtConfig() {
   };
 }
 
-/** @deprecated prefer cnyToUsdtBase + allocateUniqueUsdtAmount */
-export function cnyToUsdt(cny: number) {
-  return cnyToUsdtBase(cny);
+export function paymentConfigKey(config = getUsdtConfig()) {
+  const addresses = [config.address, config.contract].map(value => config.chain === "xlayer" ? value.toLowerCase() : value);
+  return JSON.stringify([config.chain, config.chain === "xlayer" ? config.chainId : null, ...addresses]);
 }
 
 export function paymentStatusLabel(status: string) {

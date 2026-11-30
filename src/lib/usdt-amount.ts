@@ -8,6 +8,7 @@ export function getPaymentTtlMinutes() {
 
 export function cnyToUsdtBase(cny: number) {
   const rate = Number(env("USDT_CNY_RATE", "7.2"));
+  if (!Number.isFinite(rate) || rate <= 0) throw new Error("USDT 汇率配置有误");
   return Math.round((cny / rate) * 100) / 100;
 }
 
@@ -26,15 +27,15 @@ export function allocateUniqueUsdtAmount(
       database
         .prepare(
           `SELECT amount_usdt AS a FROM orders
-           WHERE payment_status IN ('pending', 'confirming')
-             AND (expires_at IS NULL OR expires_at > datetime('now'))`,
+           WHERE payment_channel = 'usdt_trc20'
+             AND (expires_at IS NULL OR expires_at > datetime('now', '-1 day'))`,
         )
         .all() as { a: number }[]
     ).map((r) => round2(Number(r.a))),
   );
 
   let candidate = base;
-  for (let i = 0; i < 5000; i++) {
+  for (let i = 0; i < 100; i++) {
     const v = round2(candidate);
     if (!occupied.has(v)) return v;
     candidate = round2(base + (i + 1) * 0.01);

@@ -1,6 +1,7 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
 import { isAdminAuthed } from "../../../../lib/admin-auth";
+import { markOrderPaid, getOrderByNo } from "../../../../lib/db";
 import { confirmPaidAndFulfill } from "../../../../lib/fulfill";
 
 export const prerender = false;
@@ -16,8 +17,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   }
   try {
     const body = schema.parse(await request.json());
+    if (!getOrderByNo(body.orderNo)) return Response.json({ error: "订单不存在" }, { status: 404 });
+    markOrderPaid(body.orderNo);
     const order = await confirmPaidAndFulfill(body.orderNo);
-    return new Response(JSON.stringify({ order }), {
+    return new Response(JSON.stringify({ orderNo: order?.order_no, fulfillStatus: order?.fulfill_status }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

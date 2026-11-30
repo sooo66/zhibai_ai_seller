@@ -1,3 +1,4 @@
+import { getStockCount } from "./daitu-stock";
 import type { FulfillType, Product } from "./db";
 import { resolveShop16688PayUrl } from "./shop16688";
 
@@ -309,20 +310,13 @@ export function groupProductsByFamily(
   stockByCode: Record<string, number> | null,
   descriptionByCode?: Record<string, string> | null,
 ): ProductFamily[] {
-  const hasStockFeed = Boolean(stockByCode && Object.keys(stockByCode).length > 0);
   return FAMILY_DEFS.map((def) => {
     const plans = products
       .filter(def.match)
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((p) => {
-        const known =
-          hasStockFeed && Object.prototype.hasOwnProperty.call(stockByCode, p.daitu_code);
-        const stockCount = !hasStockFeed
-          ? null
-          : known
-            ? Math.max(0, Math.floor(stockByCode![p.daitu_code] ?? 0))
-            : 0;
-        const inStock = stockCount === null ? true : stockCount > 0;
+        const stockCount = getStockCount(stockByCode, p.daitu_code);
+        const inStock = stockCount !== null && stockCount > 0;
         const upstreamDesc = descriptionByCode?.[p.daitu_code];
         return {
           id: p.id,

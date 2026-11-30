@@ -1,7 +1,6 @@
 ---
 import PageLayout from "../../layouts/PageLayout.astro";
 import { getProductBySlug } from "../../lib/db";
-import { cnyToUsdt } from "../../lib/payment";
 
 export const prerender = false;
 
@@ -12,7 +11,6 @@ if (!product || !product.visible) {
   return Astro.rewrite("/404");
 }
 
-const usdtHint = cnyToUsdt(product.price_cny);
 ---
 
 <PageLayout title={`${product.name} · Magfield`}>
@@ -23,71 +21,15 @@ const usdtHint = cnyToUsdt(product.price_cny);
         <h1>{product.name}</h1>
         <p class="summary">{product.summary}</p>
         <div class="desc">{product.description}</div>
-        <ul class="bullets">
-          <li>充到你自己的账号（原号开通）</li>
-          <li>付款方式：USDT，到账后人工确认并发货</li>
-          <li>质保说明：关注订阅掉档；封号通常不在质保范围</li>
-        </ul>
       </div>
       <aside class="order-panel">
         <div class="muted">售价</div>
         <div class="price">¥{product.price_cny}</div>
-        <div class="usdt">约 {usdtHint} USDT（按当日汇率参考）</div>
-        <form id="order-form" data-product-id={product.id} data-testid="order-form">
-          <label>
-            邮箱（必填，用于查单与联系）
-            <input
-              type="email"
-              name="email"
-              required
-              placeholder="you@example.com"
-              data-testid="order-email"
-            />
-          </label>
-          <p id="order-error" class="error" hidden></p>
-          <button type="submit" class="btn btn-primary" data-testid="order-submit">
-            提交订单并去付款
-          </button>
-        </form>
+        <a class="btn btn-primary" href="/#subscribe">去选购</a>
       </aside>
     </div>
   </section>
 </PageLayout>
-
-<script>
-  const form = document.getElementById("order-form") as HTMLFormElement | null;
-  const errorEl = document.getElementById("order-error");
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (!form || !errorEl) return;
-    errorEl.hidden = true;
-    const email = (form.elements.namedItem("email") as HTMLInputElement).value;
-    const productId = Number(form.dataset.productId);
-    const btn = form.querySelector("button[type=submit]") as HTMLButtonElement;
-    btn.disabled = true;
-    btn.textContent = "创建订单中…";
-    try {
-      const res = await fetch("/api/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ productId, email }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        errorEl.textContent = data.error || "下单失败";
-        errorEl.hidden = false;
-        return;
-      }
-      location.href = `/pay/${data.orderNo}`;
-    } catch {
-      errorEl.textContent = "网络异常，请稍后重试";
-      errorEl.hidden = false;
-    } finally {
-      btn.disabled = false;
-      btn.textContent = "提交订单并去付款";
-    }
-  });
-</script>
 
 <style>
   .detail h1 {
@@ -118,13 +60,6 @@ const usdtHint = cnyToUsdt(product.price_cny);
     border: 1px solid var(--border);
     border-radius: 1rem;
     background: var(--surface);
-    line-height: 1.7;
-  }
-
-  .bullets {
-    margin: 1.25rem 0 0;
-    padding-left: 1.1rem;
-    color: var(--muted-foreground);
     line-height: 1.7;
   }
 
@@ -159,12 +94,6 @@ const usdtHint = cnyToUsdt(product.price_cny);
     font-weight: 700;
   }
 
-  .usdt {
-    margin-top: 0.35rem;
-    color: var(--muted-foreground);
-    font-size: 0.9rem;
-  }
-
   form {
     margin-top: 1.25rem;
     display: grid;
@@ -185,12 +114,6 @@ const usdtHint = cnyToUsdt(product.price_cny);
     background: var(--surface);
     color: var(--foreground);
     padding: 0.85rem 1rem;
-  }
-
-  .error {
-    margin: 0;
-    color: #b42318;
-    font-size: 0.9rem;
   }
 
   button {

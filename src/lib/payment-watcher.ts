@@ -1,255 +1,148 @@
 import {
-  expireOpenOrders,
-  findOrderByPaymentTx,
-  findOrderByShop16688TradeNo,
-  findPendingOrderByUsdtAmount,
-  getOrderByNo,
-  getProductById,
-  setOrderShop16688TradeNo,
-  setPaymentStatus,
-  type Order,
+  claimVoucherForOrder, expireOpenOrders, findOrdersForChainPayment, getDb, getOrderByNo, getProductById,
+  listOrdersAwaitingFulfillment, type Order,
 } from "./db";
 import { confirmPaymentAndFulfill } from "./payment-confirm";
-import { confirmPaidAndFulfill, hasValidDeliverSecret } from "./fulfill";
-import { getUsdtConfig } from "./payment";
-import {
-  isShop16688ApiConfigured,
-  shop16688DeliverOrder,
-  shop16688GetOrderInfo,
-  shop16688ListOrders,
-} from "./shop16688";
-import {
-  addressesEqual,
-  amountsEqual,
-  fetchRecentUsdtTransfersTo,
-  getUsdtTransferByTxId,
-} from "./tron";
-import {
-  fetchRecentXLayerUsdtTransfersTo,
-  getXLayerUsdtTransferByTxId,
-} from "./xlayer";
+import { confirmPaidAndFulfill } from "./fulfill";
+import { devToolsEnabled } from "./env";
+import { getUsdtConfig, paymentConfigKey } from "./payment";
+import { shop16688GetOrderInfo, type Shop16688OrderSummary } from "./shop16688";
+import { fetchRecentUsdtTransfersTo, getUsdtTransferByTxId, type TronTransfer } from "./tron";
+import { fetchRecentXLayerUsdtTransfersTo, getXLayerUsdtTransferByTxId } from "./xlayer";
 
-function parseSqliteUtcSec(ts: string): number {
-  const ms = Date.parse(ts.includes("T") ? ts : `${ts.replace(" ", "T")}Z`);
-  return Number.isFinite(ms) ? Math.floor(ms / 1000) : 0;
+const txnUsed = (tx: string) => Boolean(getDb().prepare("SELECT 1 FROM orders WHERE lower(payment_tx_id) = lower(?)").get(tx));
+const timeOf = (date: string) => Date.parse(date.replace(" ", "T") + "Z");
+
+function amountMatches(transfer: TronTransfer, order: Order) {
+  return transfer.amountAtomic === BigInt(Math.round(order.amount_usdt * 1e6));
 }
 
-export async function scanAndMatchOpenOrders() {
-  expireOpenOrders();
-  const usdt = getUsdtConfig();
-  const { address } = usdt;
-  if (!address || address.startsWith("TYour")) {
-    return { scanned: 0, matched: [] as string[] };
+async function scanChain() {
+  if (devToolsEnabled()) return;
+  const config = getUsdtConfig();
+  const oldest = getDb().prepare(`
+    SELECT min(created_at) AS created_at FROM orders
+    WHERE payment_channel = 'usdt_trc20' AND payment_status IN ('pending','confirming','expired')
+    AND (expires_at IS NULL OR expires_at >= datetime('now', '-20 minutes'))
+  `).get() as { created_at: string | null };
+  if (!oldest.created_at || config.address.includes("Your")) return;
+
+  let transfers: TronTransfer[];
+  if (config.chain === "xlayer") {
+    const candidates = await fetchRecentXLayerUsdtTransfersTo(config.address);
+    transfers = [];
+    for (const item of candidates) {
+      if (txnUsed(item.txId) || !findOrdersForChainPayment(item.amountUsdt, item.blockTimestamp).some(order => amountMatches(item, order))) continue;
+      try {
+        const receipt = await getXLayerUsdtTransferByTxId(item.txId);
+        if (receipt) transfers.push(receipt);
+      } catch (err) {
+        console.warn("[payment] X Layer receipt not accepted", item.txId, err instanceof Error ? err.message : "");
+      }
+    }
+  } else {
+    const txIds = await fetchRecentUsdtTransfersTo(config.address, timeOf(oldest.created_at),
+      (amount, timestamp) => findOrdersForChainPayment(amount, timestamp).length === 1);
+    transfers = [];
+    for (const id of txIds) {
+      if (txnUsed(id)) continue;
+      try {
+        const receipt = await getUsdtTransferByTxId(id);
+        if (receipt) transfers.push(receipt);
+      } catch (err) {
+        console.warn("[payment] TRON receipt not accepted", id, err instanceof Error ? err.message : "");
+      }
+    }
   }
 
-  const transfers =
-    usdt.chain === "xlayer"
-      ? await fetchRecentXLayerUsdtTransfersTo(address)
-      : await fetchRecentUsdtTransfersTo(address, 80);
-  const matched: string[] = [];
+  for (const transfer of transfers) {
+    if (txnUsed(transfer.txId)) continue;
+    const candidates = findOrdersForChainPayment(transfer.amountUsdt, transfer.blockTimestamp);
+    if (candidates.length !== 1 || !amountMatches(transfer, candidates[0])) continue;
+    await confirmPaymentAndFulfill({
+      orderNo: candidates[0].order_no, paymentTxId: transfer.txId,
+      paidAt: transfer.blockTimestamp, source: "scan",
+    });
+  }
+}
 
-  for (const t of transfers) {
-    if (!t.confirmed) continue;
-    if (!addressesEqual(t.to, address)) continue;
-    if (findOrderByPaymentTx(t.txId)) continue;
+function shopPaymentTime(order: Order, payment: Shop16688OrderSummary) {
+  const goods = getProductById(order.product_id)?.shop16688_goods_no;
+  const time = payment.create_time * 1000;
+  if (!goods || payment.goods_no !== goods || ![1, 4, 5].includes(payment.status)
+      || payment.identity?.trim().toLowerCase() !== order.email.toLowerCase()
+      || !Number.isFinite(time) || time < timeOf(order.created_at)
+      || Number(payment.total_amount) !== order.amount_cny || !payment.trade_no) return null;
 
-    const order = findPendingOrderByUsdtAmount(t.amountUsdt);
-    if (!order) continue;
+  // A 16688 purchase has no Magfield order identifier. Ambiguous matches require review.
+  const ambiguous = getDb().prepare(`SELECT 1 FROM orders WHERE order_no <> ? AND email = ? COLLATE NOCASE
+    AND product_id = ? AND amount_cny = ? AND payment_channel = 'alipay_16688'
+    AND payment_status IN ('pending', 'confirming', 'expired', 'manual_review')
+    AND created_at <= datetime(?, 'unixepoch')
+    AND (expires_at IS NULL OR expires_at > datetime(?, 'unixepoch'))`)
+    .get(order.order_no, order.email, order.product_id, order.amount_cny, time / 1000, time / 1000);
+  return ambiguous ? null : time;
+}
 
+let started = false;
+
+export function startPaymentWorker() {
+  if (started) return;
+  started = true;
+  async function run() {
     try {
-      await confirmPaymentAndFulfill({
-        orderNo: order.order_no,
-        paymentTxId: t.txId,
-        source: "scan",
-      });
-      matched.push(order.order_no);
-    } catch {
-      // leave for manual review / retry
+      expireOpenOrders();
+      const results = await Promise.allSettled([
+        scanChain(),
+        Promise.all(listOrdersAwaitingFulfillment().map(order => confirmPaidAndFulfill(order.order_no))),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected") console.warn("[payment] background reconciliation failed", result.reason instanceof Error ? result.reason.message : "");
+      }
+    } catch (err) {
+      console.warn("[payment] worker failed", err instanceof Error ? err.message : "");
+    } finally {
+      setTimeout(() => void run(), 10_000).unref();
     }
   }
-
-  return { scanned: transfers.length, matched };
+  setTimeout(() => void run(), 0).unref();
 }
 
-async function tryMatchShop16688Order(order: Order): Promise<Order> {
-  if (!isShop16688ApiConfigured()) return order;
-  const product = getProductById(order.product_id);
-  const createdSec = parseSqliteUtcSec(order.created_at);
-  const startTime = Math.max(0, createdSec - 300);
-
-  const res = await shop16688ListOrders({
-    pageNo: 1,
-    pageSize: 20,
-    keywords: order.email,
-    startTime,
-  });
-  if (res.code !== 1 || !res.data?.list?.length) return order;
-
-  const candidate = res.data.list.find((item) => {
-    if (![1, 4, 5].includes(item.status)) return false; // Must be paid (待发货/已发货/已完成)
-    if (Math.abs(Number(item.total_amount) - order.amount_cny) > 0.02) return false;
-    if (product?.shop16688_goods_no && item.goods_no && item.goods_no !== product.shop16688_goods_no) {
-      return false;
-    }
-    if (findOrderByShop16688TradeNo(item.trade_no)) return false;
-    return true;
-  });
-
-  if (!candidate) return order;
-
-  setOrderShop16688TradeNo(order.order_no, candidate.trade_no);
-  const updated = await confirmPaymentAndFulfill({
-    orderNo: order.order_no,
-    paymentTxId: `16688:${candidate.trade_no}`,
-    source: "scan",
-  });
-
-  if (candidate.status === 1 && updated?.fulfill_status === "done") {
-    try {
-      await shop16688DeliverOrder(candidate.trade_no);
-    } catch {
-      // Non-fatal: buyer already got secret on Magfield
-    }
-  }
-  return updated ?? getOrderByNo(order.order_no)!;
-}
-
-export async function verifyShop16688TradeNoForOrder(orderNo: string, tradeNo: string) {
+export function checkOrderPayment(orderNo: string) {
   expireOpenOrders();
   const order = getOrderByNo(orderNo);
   if (!order) throw new Error("订单不存在");
-  if (order.payment_status === "paid") return order;
-
-  const cleanTradeNo = tradeNo.trim();
-  const existing = findOrderByShop16688TradeNo(cleanTradeNo);
-  if (existing && existing.order_no !== orderNo) {
-    throw new Error("该 16688 订单号已关联其他订单");
-  }
-
-  const info = await shop16688GetOrderInfo(cleanTradeNo);
-  if (info.code !== 1 || !info.data) {
-    throw new Error(info.msg || "16688 订单查询失败（OpenAPI 可能暂不可用，请联系客服人工核单）");
-  }
-
-  const d = info.data;
-  if (![1, 4, 5].includes(d.status)) {
-    throw new Error("该 16688 订单尚未完成支付");
-  }
-  if (Math.abs(Number(d.total_amount) - order.amount_cny) > 0.02) {
-    throw new Error(`金额不匹配：16688 订单 ¥${d.total_amount}，本站订单 ¥${order.amount_cny}`);
-  }
-  const product = getProductById(order.product_id);
-  if (product?.shop16688_goods_no && d.goods_no && d.goods_no !== product.shop16688_goods_no) {
-    throw new Error("16688 订单商品与本站套餐不匹配");
-  }
-
-  setOrderShop16688TradeNo(orderNo, d.trade_no);
-  const updated = await confirmPaymentAndFulfill({
-    orderNo,
-    paymentTxId: `16688:${d.trade_no}`,
-    source: "txid",
-  });
-
-  if (d.status === 1 && updated?.fulfill_status === "done") {
-    try {
-      await shop16688DeliverOrder(d.trade_no);
-    } catch {
-      // Non-fatal
-    }
-  }
-  return updated ?? getOrderByNo(orderNo)!;
-}
-
-export async function checkOrderPayment(orderNo: string) {
-  expireOpenOrders();
-  let order = getOrderByNo(orderNo);
-  if (!order) throw new Error("订单不存在");
-
-  if (order.payment_status === "paid") {
-    if (
-      (order.fulfill_status !== "done" || !hasValidDeliverSecret(order.deliver_secret)) &&
-      order.daitu_trade_no
-    ) {
-      try {
-        const refreshed = await confirmPaidAndFulfill(order.order_no);
-        if (refreshed) return refreshed;
-      } catch {
-        // leave current status
-      }
-    }
-    return getOrderByNo(orderNo)!;
-  }
-  if (order.payment_status === "expired") {
-    return order;
-  }
-
-  if (order.payment_channel === "alipay_16688") {
-    try {
-      order = await tryMatchShop16688Order(order);
-    } catch {
-      // 16688 OpenAPI paused or transient error — keep pending
-    }
-    return getOrderByNo(orderNo)!;
-  }
-
-  setPaymentStatus(orderNo, "confirming");
-  try {
-    await scanAndMatchOpenOrders();
-  } catch {
-    // RPC blip — stay confirming
-  }
-  order = getOrderByNo(orderNo)!;
-  if (order.payment_status === "confirming" && order.expires_at) {
-    const stillOpen =
-      !order.expires_at ||
-      Date.parse(order.expires_at.replace(" ", "T") + "Z") > Date.now();
-    if (stillOpen && order.payment_status === "confirming" && !order.payment_tx_id) {
-      setPaymentStatus(orderNo, "pending");
-      order = getOrderByNo(orderNo)!;
-    }
-  }
   return order;
 }
 
 export async function verifyTxForOrder(orderNo: string, txId: string) {
-  expireOpenOrders();
-  const order = getOrderByNo(orderNo);
-  if (!order) throw new Error("订单不存在");
-
-  if (order.payment_status === "paid") {
-    return order;
-  }
-
+  const order = checkOrderPayment(orderNo);
+  if (order.payment_status === "paid" || order.payment_status === "manual_review") return order;
   if (order.payment_channel === "alipay_16688") {
-    return verifyShop16688TradeNoForOrder(orderNo, txId);
+    const requested = txId.trim();
+    const result = await shop16688GetOrderInfo(requested);
+    const payment = result.data;
+    if (result.code === 1 && payment?.trade_no === requested && shopPaymentTime(order, payment) !== null
+        && payment.cards?.length === 1) {
+      const product = getProductById(order.product_id);
+      if (product) {
+        claimVoucherForOrder({ code: payment.cards[0].code, orderNo, productSlug: product.slug, email: order.email });
+        return await confirmPaidAndFulfill(orderNo) ?? getOrderByNo(orderNo)!;
+      }
+    }
+    throw new Error("交易无法与该订单匹配，请使用收银台提货码或联系客服");
   }
 
-  setPaymentStatus(orderNo, "confirming");
-  const usdt = getUsdtConfig();
-  const transfer =
-    usdt.chain === "xlayer"
-      ? await getXLayerUsdtTransferByTxId(txId)
-      : await getUsdtTransferByTxId(txId);
-  if (!transfer) {
-    return getOrderByNo(orderNo)!;
+  if (order.payment_config && order.payment_config !== paymentConfigKey()) {
+    throw new Error("收款配置已更新，请联系客服核对订单");
   }
-  if (!transfer.confirmed) {
-    return getOrderByNo(orderNo)!;
+  const transfer = getUsdtConfig().chain === "xlayer"
+    ? await getXLayerUsdtTransferByTxId(txId)
+    : await getUsdtTransferByTxId(txId);
+  if (!transfer) return order;
+  if (!amountMatches(transfer, order)) throw new Error("转账金额与订单不一致");
+  if (findOrdersForChainPayment(transfer.amountUsdt, transfer.blockTimestamp).some(item => item.order_no !== orderNo)) {
+    throw new Error("交易无法与该订单匹配，请联系客服");
   }
-
-  const { address } = usdt;
-  if (!addressesEqual(transfer.to, address)) {
-    throw new Error("交易收款地址与本站不一致");
-  }
-  if (!amountsEqual(transfer.amountUsdt, order.amount_usdt)) {
-    throw new Error(
-      `金额不匹配：链上 ${transfer.amountUsdt}，订单 ${order.amount_usdt}`,
-    );
-  }
-
-  return confirmPaymentAndFulfill({
-    orderNo,
-    paymentTxId: transfer.txId,
-    source: "txid",
-  });
+  return confirmPaymentAndFulfill({ orderNo, paymentTxId: transfer.txId, paidAt: transfer.blockTimestamp, source: "txid" });
 }

@@ -2,10 +2,11 @@ import {
   getOrderByNo,
   getProductById,
   markOrderFulfillResult,
-  markOrderPaid,
+  claimFulfillment,
   type Order,
 } from "./db";
-import { daituQuery, daituTrade } from "./daitu";
+import { validateOrderSecretKey } from "./order-secret";
+import { daituQuery, daituTrade, isDaituDryRun } from "./daitu";
 import { sendOrderFulfilledEmail } from "./mailer";
 
 export const LEGACY_PLACEHOLDER_SECRET = "已下单，请稍后查单或联系客服";
@@ -80,17 +81,10 @@ async function runConfirmPaidAndFulfill(orderNo: string): Promise<Order | undefi
   const order = getOrderByNo(orderNo);
   if (!order) throw new Error("订单不存在");
 
-  if (order.payment_status !== "paid") {
-    // Admin / recovery path may confirm from pending or manual_review.
-    markOrderPaid(orderNo, order.payment_tx_id);
-  }
-
+  if (order.payment_status !== "paid") throw new Error("订单尚未付款");
+  validateOrderSecretKey();
+  if (!claimFulfillment(orderNo)) return order;
   const fresh = getOrderByNo(orderNo)!;
-  if (fresh.fulfill_status === "done" && hasValidDeliverSecret(fresh.deliver_secret)) {
-    return fresh;
-  }
-
-  markOrderFulfillResult(orderNo, { fulfill_status: "processing" });
   const product = getProductById(fresh.product_id);
   if (!product) {
     return markOrderFulfillResult(orderNo, {
@@ -112,6 +106,7 @@ async function runConfirmPaidAndFulfill(orderNo: string): Promise<Order | undefi
         race: product.daitu_race || undefined,
         contact: fresh.email,
         requestNo: fresh.order_no,
+        sampleType: product.fulfill_type,
       });
       if (result.code !== 200) {
         console.error(
@@ -163,12 +158,10 @@ async function runConfirmPaidAndFulfill(orderNo: string): Promise<Order | undefi
       fulfill_error: null,
     });
 
-    void sendOrderFulfilledEmail({
+    if (!isDaituDryRun()) void sendOrderFulfilledEmail({
       to: fresh.email,
       orderNo: fresh.order_no,
       productName: fresh.product_name,
-      deliverSecret: rawSecret,
-      fulfillType: product.fulfill_type || "card",
     });
 
     return updated;
@@ -179,7 +172,7 @@ async function runConfirmPaidAndFulfill(orderNo: string): Promise<Order | undefi
     );
     return markOrderFulfillResult(orderNo, {
       fulfill_status: "error",
-      fulfill_error: err instanceof Error ? err.message : "履约失败",
+      fulfill_error: "上游暂未返回结果，请核对采购记录。",
     });
   }
 }

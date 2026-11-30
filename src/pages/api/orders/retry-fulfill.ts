@@ -7,27 +7,21 @@ import { paymentStatusLabel } from "../../../lib/payment";
 import { orderPublicView } from "../../../lib/payment-confirm";
 import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
 
+import { canAccessOrder, orderNotFound } from "../../../lib/order-access";
+
 export const prerender = false;
 
 const schema = z.object({
-  orderNo: z.string().min(6),
+  orderNo: z.string().min(6).max(80),
 });
-
-function clientIp(request: Request) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "local"
-  );
-}
 
 /**
  * Safe buyer-facing retry for orders that are ALREADY paid (`payment_status === 'paid'`)
  * but hit a transient upstream fulfillment error (`fulfill_status === 'error'`).
  * Never charges twice: if already fulfilled (`done`), simply returns current order view.
  */
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const rateKey = clientKey(clientIp(request), "buyer-retry-fulfill");
+export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
+  const rateKey = clientKey(clientAddress, "buyer-retry-fulfill");
   if (!allowAttempt(rateKey, 6, 5 * 60_000)) {
     return new Response(
       JSON.stringify({ error: "重试过于频繁，请稍后再试或联系客服 support@magfieldai.top" }),
@@ -38,17 +32,8 @@ export const POST: APIRoute = async ({ request, cookies }) => {
   try {
     const body = schema.parse(await request.json());
     const existing = getOrderByNo(body.orderNo);
-    if (!existing) {
-      return new Response(JSON.stringify({ error: "订单不存在" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
     const sessionUser = getSessionUser(cookies);
-    const isOwner =
-      Boolean(sessionUser?.email) &&
-      sessionUser!.email.trim().toLowerCase() === existing.email.trim().toLowerCase();
+    if (!existing || !canAccessOrder(existing, sessionUser)) return orderNotFound();
 
     if (existing.payment_status !== "paid") {
       return new Response(JSON.stringify({ error: "该订单尚未完成付款，无法提取发货" }), {
@@ -62,12 +47,16 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         JSON.stringify({
           ...orderPublicView(existing, {
             sessionEmail: sessionUser?.email ?? null,
-            includeSecret: isOwner,
+            includeSecret: true,
           }),
           paymentStatusLabel: paymentStatusLabel(existing.payment_status),
         }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
+    }
+
+    if (!existing.daitu_trade_no && existing.fulfill_status === "error") {
+      return Response.json({ error: "发货需要人工核对，请提供订单号联系客服。" }, { status: 409 });
     }
 
     if (existing.fulfill_status === "processing") {
@@ -86,7 +75,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       JSON.stringify({
         ...orderPublicView(updated, {
           sessionEmail: sessionUser?.email ?? null,
-          includeSecret: isOwner,
+          includeSecret: true,
         }),
         paymentStatusLabel: paymentStatusLabel(updated.payment_status),
       }),

@@ -3,36 +3,29 @@ import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
 import {
   claimVoucherForOrder,
-  expireOpenOrders,
   getOrderByNo,
   getProductById,
-  setOrderShop16688TradeNo,
 } from "../../../lib/db";
 import { paymentStatusLabel } from "../../../lib/payment";
-import { confirmPaymentAndFulfill, orderPublicView } from "../../../lib/payment-confirm";
-import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
+import { orderPublicView } from "../../../lib/payment-confirm";
+import { takeAttempt, clientKey } from "../../../lib/rate-limit";
+
+import { confirmPaidAndFulfill } from "../../../lib/fulfill";
+import { canAccessOrder, orderNotFound } from "../../../lib/order-access";
 
 export const prerender = false;
 
 const schema = z.object({
-  orderNo: z.string().min(6),
-  voucherCode: z.string().min(8, "请输入完整的提货码"),
+  orderNo: z.string().min(6).max(80),
+  voucherCode: z.string().min(8, "请输入完整的提货码").max(80),
 });
 
-function clientIp(request: Request) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "local"
-  );
-}
-
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const ip = clientIp(request);
+export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
+  const ip = clientAddress;
   const rateKey = clientKey(ip, "redeem-voucher");
 
   try {
-    if (!allowAttempt(rateKey, 12, 5 * 60_000)) {
+    if (!takeAttempt(rateKey, 12, 5 * 60_000)) {
       return new Response(
         JSON.stringify({ error: "尝试过于频繁，请 5 分钟后再试" }),
         { status: 429, headers: { "Content-Type": "application/json" } },
@@ -40,17 +33,12 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     }
 
     const body = schema.parse(await request.json());
-    expireOpenOrders();
-
     const order = getOrderByNo(body.orderNo);
-    if (!order) {
-      return new Response(JSON.stringify({ error: "订单不存在" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
-
     const sessionUser = getSessionUser(cookies);
+    if (!order || !canAccessOrder(order, sessionUser)) return orderNotFound();
+    if (order.payment_channel !== "alipay_16688") {
+      return Response.json({ error: "该订单未选择支付宝或微信付款" }, { status: 400 });
+    }
     const product = getProductById(order.product_id);
     if (!product) {
       return new Response(JSON.stringify({ error: "商品配置不存在" }), {
@@ -60,17 +48,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
     }
 
     if (order.payment_status === "paid") {
-      const isOwner =
-        Boolean(sessionUser?.email) &&
-        sessionUser!.email.toLowerCase() === order.email.toLowerCase();
-      if (!isOwner) {
-        return new Response(
-          JSON.stringify({
-            error: "该订单已完成付款，请使用下单邮箱登录后查看发货内容",
-          }),
-          { status: 400, headers: { "Content-Type": "application/json" } },
-        );
-      }
       return new Response(
         JSON.stringify({
           ...orderPublicView(order, {
@@ -83,21 +60,14 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       );
     }
 
-    const claimed = claimVoucherForOrder({
+    claimVoucherForOrder({
       code: body.voucherCode,
       orderNo: order.order_no,
       productSlug: product.slug,
       email: order.email,
     });
 
-    const refId = `VOUCHER:${claimed.voucherId}`;
-    setOrderShop16688TradeNo(order.order_no, refId);
-
-    const updated = await confirmPaymentAndFulfill({
-      orderNo: order.order_no,
-      paymentTxId: refId,
-      source: "admin", // Allow redemption even if payment countdown barely ticked past 30m
-    });
+    const updated = await confirmPaidAndFulfill(order.order_no) ?? getOrderByNo(order.order_no)!;
 
     return new Response(
       JSON.stringify({
@@ -110,7 +80,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   } catch (err) {
-    recordFail(rateKey, 5 * 60_000);
     const message =
       err instanceof z.ZodError
         ? err.issues[0]?.message || "请输入完整的提货码"

@@ -1,41 +1,13 @@
 ---
 import PageLayout from "../layouts/PageLayout.astro";
 import { getSessionUser } from "../lib/auth";
-import {
-  expireOpenOrders,
-  findOrdersByVerifiedEmail,
-  getProductById,
-} from "../lib/db";
-import { getFulfillGuide } from "../lib/fulfill-guide";
-
 export const prerender = false;
-
-expireOpenOrders();
 
 const emailParam = Astro.url.searchParams.get("email") || "";
 const orderNoParam = Astro.url.searchParams.get("orderNo") || "";
 const sessionUser = getSessionUser(Astro.cookies);
 
-const initialOrders = sessionUser
-  ? findOrdersByVerifiedEmail(sessionUser.email, sessionUser.id).map((o) => {
-      const p = getProductById(o.product_id);
-      return {
-        orderNo: o.order_no,
-        productName: o.product_name,
-        email: o.email,
-        amountCny: o.amount_cny,
-        amountUsdt: o.amount_usdt,
-        paymentChannel: o.payment_channel || "usdt_trc20",
-        paymentStatus: o.payment_status,
-        fulfillStatus: o.fulfill_status,
-        fulfillType: p?.fulfill_type || "card",
-        deliverSecret: o.deliver_secret,
-        fulfillError: o.fulfill_error,
-        createdAt: o.created_at,
-        guide: getFulfillGuide(p),
-      };
-    })
-  : [];
+
 ---
 
 <PageLayout title="历史订单 · Magfield">
@@ -43,7 +15,6 @@ const initialOrders = sessionUser
     class="orders"
     data-testid="orders-page"
     data-user-email={sessionUser?.email || ""}
-    data-initial-orders={JSON.stringify(initialOrders)}
   >
     <h1>历史订单</h1>
     <p class="lead">
@@ -79,6 +50,7 @@ const initialOrders = sessionUser
         </div>
       </div>
       <div id="my-orders-list" class="result-list" data-testid="list-result"></div>
+      <button type="button" class="btn btn-ghost btn-sm" id="more-orders" hidden>更多订单</button>
     </div>
 
     <!-- OTP Login Panel -->
@@ -270,8 +242,8 @@ const initialOrders = sessionUser
       ? `<p class="error">履约提示：${escapeHtml(String(o.fulfillError))}</p>`
       : "";
     const openLink =
-      o.paymentStatus === "pending" || o.paymentStatus === "confirming"
-        ? `<div class="order-actions"><a class="btn btn-primary btn-sm" href="/pay/${encodeURIComponent(o.orderNo)}">继续付款 / 查看支付页</a></div>`
+      o.paymentStatus === "pending" || o.paymentStatus === "confirming" || o.paymentStatus === "paid"
+        ? `<div class="order-actions"><a class="btn btn-primary btn-sm" href="/pay/${encodeURIComponent(o.orderNo)}">${o.paymentStatus === "paid" ? "查看发货" : "继续付款"}</a></div>`
         : "";
     return `
       <article class="order-card" data-testid="order-card">
@@ -291,6 +263,10 @@ const initialOrders = sessionUser
   const loginPanel = document.getElementById("orders-login-panel");
   const userEmailEl = document.getElementById("orders-user-email");
   const myOrdersList = document.getElementById("my-orders-list");
+  const moreOrdersBtn = document.getElementById("more-orders") as HTMLButtonElement | null;
+  let nextBefore: number | null = null;
+  let orderItems: OrderItem[] = [];
+  let loadingOrders = false;
   const refreshOrdersBtn = document.getElementById("refresh-orders-btn");
   const ordersLogoutBtn = document.getElementById("orders-logout-btn");
 
@@ -313,7 +289,7 @@ const initialOrders = sessionUser
       if (!res.ok) return;
       const data = await res.json();
       captchaId = data.captchaId || "";
-      if (data.svgDataUrl) captchaImg.src = data.svgDataUrl;
+      if (data.imageDataUrl) captchaImg.src = data.imageDataUrl;
       if (captchaInput) captchaInput.value = "";
     } catch {
       /* ignore */
@@ -333,30 +309,40 @@ const initialOrders = sessionUser
     myOrdersList.innerHTML = orders.map(renderOrderCard).join("");
   }
 
-  async function loadMyOrders() {
-    if (!myOrdersList) return;
-    const res = await fetch("/api/orders/mine");
-    if (res.status === 401) {
-      if (signedPanel) signedPanel.hidden = true;
-      if (loginPanel) loginPanel.hidden = false;
-      return;
-    }
-    const data = await res.json();
-    if (res.ok) {
+  async function loadMyOrders(append = false) {
+    if (!myOrdersList || loadingOrders || (append && nextBefore === null)) return;
+    loadingOrders = true;
+    if (moreOrdersBtn) moreOrdersBtn.disabled = true;
+    try {
+      const res = await fetch(append ? `/api/orders/mine?before=${nextBefore}` : "/api/orders/mine");
+      if (res.status === 401) {
+        orderItems = [];
+        myOrdersList.replaceChildren();
+        if (signedPanel) signedPanel.hidden = true;
+        if (loginPanel) loginPanel.hidden = false;
+        return;
+      }
+      if (!res.ok) throw new Error("无法获取订单");
+      const data = await res.json();
       if (userEmailEl && data.user?.email) userEmailEl.textContent = data.user.email;
       if (signedPanel) signedPanel.hidden = false;
       if (loginPanel) loginPanel.hidden = true;
-      renderOrders(Array.isArray(data.orders) ? data.orders : []);
+      orderItems = append ? [...orderItems, ...data.orders] : data.orders;
+      nextBefore = data.nextBefore;
+      renderOrders(orderItems);
+      if (moreOrdersBtn) moreOrdersBtn.hidden = nextBefore === null;
+    } catch {
+      if (!append) myOrdersList.textContent = "加载失败，请刷新重试。";
+    } finally {
+      loadingOrders = false;
+      if (moreOrdersBtn) moreOrdersBtn.disabled = false;
     }
   }
 
+  moreOrdersBtn?.addEventListener("click", () => void loadMyOrders(true));
+
   if (root?.dataset.userEmail) {
-    try {
-      const initial = JSON.parse(root.dataset.initialOrders || "[]") as OrderItem[];
-      renderOrders(initial);
-    } catch {
-      void loadMyOrders();
-    }
+    void loadMyOrders();
   } else {
     void loadCaptcha();
   }

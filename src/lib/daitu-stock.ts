@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { isDaituDryRun } from "./daitu";
 import { env } from "./env";
 
 export type StockMap = Record<string, number>;
@@ -113,8 +114,8 @@ async function fetchDaituItems(): Promise<{
   };
   if (json.code !== 200 || !Array.isArray(json.data)) return null;
 
-  const stockByCode: StockMap = {};
-  const descriptionByCode: DescriptionMap = {};
+  const stockByCode: StockMap = Object.create(null);
+  const descriptionByCode: DescriptionMap = Object.create(null);
   for (const cat of json.data) {
     for (const child of cat.children || []) {
       if (!child.code) continue;
@@ -136,7 +137,7 @@ function isConfigured() {
 }
 
 async function refreshNow(): Promise<DaituSyncSnapshot> {
-  if (!isConfigured()) {
+  if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
       descriptionByCode: {},
@@ -181,7 +182,7 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
 
 /** Ensures a single periodic background refresh loop runs once credentials are configured. */
 export function ensureDaituPeriodicSync() {
-  if (timerStarted || !isConfigured()) return;
+  if (timerStarted || !isConfigured() || isDaituDryRun()) return;
   timerStarted = true;
   const intervalMs = getIntervalMs();
   const handle = setInterval(() => {
@@ -194,7 +195,7 @@ export function ensureDaituPeriodicSync() {
 
 /** Returns latest cached stock & upstream descriptions, refreshing automatically when stale. */
 export async function getDaituSyncSnapshot(opts?: { force?: boolean }): Promise<DaituSyncSnapshot> {
-  if (!isConfigured()) {
+  if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
       descriptionByCode: {},
@@ -227,7 +228,7 @@ export async function getDaituStockByCode(): Promise<StockMap | null> {
  * Used at order creation and pre-payment stock gates to prevent paying for just-sold-out SKUs.
  */
 export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSnapshot> {
-  if (!isConfigured()) {
+  if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
       descriptionByCode: {},
@@ -244,17 +245,17 @@ export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSna
       configured: true,
     };
   }
-  return refreshNow();
+  const snapshot = await refreshNow();
+  return snapshot.syncedAt && Date.now() - snapshot.syncedAt <= maxAgeMs ? snapshot : { ...snapshot, stockByCode: null };
 }
 
 export function getStockCount(stockMap: StockMap | null, daituCode: string): number | null {
-  if (!stockMap || Object.keys(stockMap).length === 0) return null;
-  if (!(daituCode in stockMap)) return 0;
+  if (isDaituDryRun()) return 999;
+  if (!stockMap) return null;
+  if (!Object.hasOwn(stockMap, daituCode)) return 0;
   return Math.max(0, Math.floor(stockMap[daituCode] ?? 0));
 }
 
 export function isInStock(stockMap: StockMap | null, daituCode: string) {
-  if (!stockMap || Object.keys(stockMap).length === 0) return true; // unconfigured / unknown → allow click; fulfill API validates
-  if (!(daituCode in stockMap)) return false; // delisted / hidden upstream → treat as sold out
-  return stockMap[daituCode] > 0;
+  return (getStockCount(stockMap, daituCode) ?? 0) > 0;
 }

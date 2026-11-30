@@ -1,155 +1,100 @@
+import crypto from "node:crypto";
 import { env } from "./env";
 import { getUsdtConfig } from "./payment";
 
-/** Official USDT TRC20 on Tron mainnet */
-export const USDT_TRC20_CONTRACT = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t";
+const TRANSFER_TOPIC = "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 export type TronTransfer = {
   txId: string;
   to: string;
-  from: string;
   amountUsdt: number;
-  confirmed: boolean;
-  blockTimestamp?: number;
+  amountAtomic: bigint;
+  blockTimestamp: number;
 };
 
-function trongridBase() {
-  return env("TRONGRID_BASE_URL", "https://api.trongrid.io").replace(/\/$/, "");
+export function tronAddress(value: string) {
+  const raw = value.trim().replace(/^0x/i, "");
+  if (/^41[\da-f]{40}$/i.test(raw)) return raw.toLowerCase();
+  if (/^[\da-f]{40}$/i.test(raw)) return "41" + raw.toLowerCase();
+  if (!/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(raw)) return null;
+  let number = 0n;
+  for (const char of raw) number = number * 58n + BigInt(BASE58.indexOf(char));
+  const bytes = Buffer.from(number.toString(16).padStart(50, "0"), "hex");
+  const address = bytes.subarray(0, 21);
+  const digest = (part: Buffer) => crypto.createHash("sha256").update(part).digest();
+  if (!digest(digest(address)).subarray(0, 4).equals(bytes.subarray(21))) return null;
+  return address.toString("hex");
 }
 
-function headers(): Record<string, string> {
+async function tronRequest<T>(path: string, body?: unknown): Promise<T> {
+  const base = env("TRONGRID_BASE_URL", "https://api.trongrid.io").replace(/\/$/, "");
   const key = env("TRONGRID_API_KEY");
-  const h: Record<string, string> = { Accept: "application/json" };
-  if (key) h["TRON-PRO-API-KEY"] = key;
-  return h;
+  const headers = new Headers({ Accept: "application/json" });
+  if (key) headers.set("TRON-PRO-API-KEY", key);
+  if (body) headers.set("Content-Type", "application/json");
+  const res = await fetch(base + path, {
+    method: body ? "POST" : "GET", headers,
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error("链上查询暂时不可用");
+  return await res.json() as T;
 }
 
-function sunToUsdt(value: string | number) {
-  const n = typeof value === "string" ? Number(value) : value;
-  if (!Number.isFinite(n)) return 0;
-  return Math.round((n / 1e6) * 1e6) / 1e6;
+export async function getUsdtTransferByTxId(txId: string): Promise<TronTransfer | null> {
+  const tx = txId.trim().toLowerCase();
+  if (!/^[\da-f]{64}$/.test(tx)) throw new Error("请输入 64 位十六进制交易哈希");
+
+  const info = await tronRequest<{
+    id?: string;
+    blockTimeStamp?: number;
+    receipt?: { result?: string };
+    log?: { address?: string; topics?: string[]; data?: string }[];
+  }>("/walletsolidity/gettransactioninfobyid", { value: tx });
+  if (!info.id) return null;
+  if (info.id.toLowerCase() !== tx || info.receipt?.result !== "SUCCESS" || !info.blockTimeStamp) {
+    throw new Error("未找到已成功确认的交易");
+  }
+  const config = getUsdtConfig();
+  const contract = tronAddress(config.contract);
+  const merchant = tronAddress(config.address);
+  if (!contract || !merchant) throw new Error("收款配置有误，请联系客服");
+  const logs = (info.log || []).filter(({ address, topics, data }) =>
+    Boolean(address && tronAddress(address) === contract && topics?.length === 3
+      && topics[0].toLowerCase() === TRANSFER_TOPIC && /^[\da-f]{64}$/i.test(topics[2])
+      && tronAddress(topics[2].slice(24)) === merchant && data && /^[\da-f]{64}$/i.test(data)));
+  if (logs.length !== 1) throw new Error("未找到唯一的 USDT 收款记录，请联系客服核对");
+  const amountAtomic = BigInt("0x" + logs[0].data);
+  return { txId: tx, to: config.address, amountUsdt: Number(amountAtomic) / 1e6, amountAtomic, blockTimestamp: info.blockTimeStamp };
 }
 
 export async function fetchRecentUsdtTransfersTo(
   address: string,
-  limit = 50,
-): Promise<TronTransfer[]> {
-  const url = `${trongridBase()}/v1/accounts/${address}/transactions/trc20?only_to=true&limit=${limit}&contract_address=${USDT_TRC20_CONTRACT}`;
-  const res = await fetch(url, {
-    headers: headers(),
-    signal: AbortSignal.timeout(12000),
+  minTimestamp: number,
+  isCandidate: (amountUsdt: number, timestamp: number) => boolean,
+) {
+  const params = new URLSearchParams({
+    only_to: "true", only_confirmed: "true", limit: "200",
+    contract_address: getUsdtConfig().contract, min_timestamp: String(minTimestamp),
+    order_by: "block_timestamp,asc",
   });
-  if (!res.ok) {
-    throw new Error(`TronGrid HTTP ${res.status}`);
-  }
-  const json = (await res.json()) as {
-    data?: Array<{
-      transaction_id: string;
-      to: string;
-      from: string;
-      value: string;
-      block_timestamp?: number;
-      type?: string;
-    }>;
-  };
-  return (json.data || [])
-    .filter((row) => (row.type || "Transfer").toLowerCase().includes("transfer"))
-    .map((row) => ({
-      txId: row.transaction_id,
-      to: row.to,
-      from: row.from,
-      amountUsdt: sunToUsdt(row.value),
-      confirmed: true,
-      blockTimestamp: row.block_timestamp,
-    }));
-}
-
-export async function getUsdtTransferByTxId(
-  txId: string,
-): Promise<TronTransfer | null> {
-  const clean = txId.trim();
-  if (!/^[a-fA-F0-9]{64}$/.test(clean)) {
-    throw new Error("交易号格式无效（应为 64 位十六进制）");
-  }
-
-  const infoUrl = `${trongridBase()}/wallet/gettransactioninfobyid`;
-  const res = await fetch(infoUrl, {
-    method: "POST",
-    headers: { ...headers(), "Content-Type": "application/json" },
-    body: JSON.stringify({ value: clean }),
-    signal: AbortSignal.timeout(12000),
-  });
-  if (!res.ok) throw new Error(`TronGrid txinfo HTTP ${res.status}`);
-  const info = (await res.json()) as {
-    id?: string;
-    receipt?: { result?: string };
-    log?: Array<{ address?: string; topics?: string[]; data?: string }>;
-    blockNumber?: number;
-  };
-
-  if (!info || !info.id) return null;
-
-  // Fallback: query trc20 list filtered — if receipt missing, keep confirming
-  const confirmed = Boolean(info.blockNumber) && info.receipt?.result !== "FAILED";
-
-  const addrUrl = `${trongridBase()}/v1/transactions/${clean}/events`;
-  try {
-    const evRes = await fetch(addrUrl, {
-      headers: headers(),
-      signal: AbortSignal.timeout(12000),
-    });
-    if (evRes.ok) {
-      const evJson = (await evRes.json()) as {
-        data?: Array<{
-          contract_address?: string;
-          result?: { to?: string; from?: string; value?: string };
-          event_name?: string;
-        }>;
-      };
-      const usdtCfg = getUsdtConfig();
-      for (const ev of evJson.data || []) {
-        const contract = (ev.contract_address || "").toLowerCase();
-        if (
-          contract &&
-          !contract.includes(USDT_TRC20_CONTRACT.toLowerCase()) &&
-          contract !== USDT_TRC20_CONTRACT.toLowerCase()
-        ) {
-          // TronGrid may return hex contract; accept Transfer events with value
-        }
-        if ((ev.event_name || "").toLowerCase() !== "transfer") continue;
-        const to = ev.result?.to || "";
-        const from = ev.result?.from || "";
-        const value = ev.result?.value || "0";
-        if (!to) continue;
-        return {
-          txId: clean,
-          to,
-          from,
-          amountUsdt: sunToUsdt(value),
-          confirmed,
-        };
+  const ids = new Set<string>();
+  for (let page = 0; page < 5; page++) {
+    const result = await tronRequest<{
+      data?: { transaction_id: string; type?: string; value: string; block_timestamp: number }[];
+      meta?: { fingerprint?: string };
+    }>(`/v1/accounts/${encodeURIComponent(address)}/transactions/trc20?${params}`);
+    for (const row of result.data || []) {
+      const amount = Number(row.value) / 1e6;
+      if (row.type === "Transfer" && /^[\da-f]{64}$/i.test(row.transaction_id)
+          && Number.isFinite(amount) && amount > 0 && Number.isSafeInteger(row.block_timestamp)
+          && isCandidate(amount, row.block_timestamp)) {
+        ids.add(row.transaction_id.toLowerCase());
       }
     }
-  } catch {
-    // fall through
+    if (!result.meta?.fingerprint) break;
+    params.set("fingerprint", result.meta.fingerprint);
   }
-
-  // Last resort: scan recent transfers for this tx id on merchant address
-  const merchant = getUsdtConfig().address;
-  if (merchant && !merchant.startsWith("TYour")) {
-    const recent = await fetchRecentUsdtTransfersTo(merchant, 200);
-    const hit = recent.find((t) => t.txId.toLowerCase() === clean.toLowerCase());
-    if (hit) return { ...hit, confirmed };
-  }
-
-  if (!confirmed) return null;
-  return null;
-}
-
-export function amountsEqual(a: number, b: number) {
-  return Math.abs(a - b) < 0.001;
-}
-
-export function addressesEqual(a: string, b: string) {
-  return a.trim().toLowerCase() === b.trim().toLowerCase();
+  return ids;
 }

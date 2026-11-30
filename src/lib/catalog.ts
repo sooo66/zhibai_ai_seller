@@ -431,7 +431,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "codex-points",
     name: "Codex 点数额度",
-    summary: "按规格发放卡密至 aiee.fun 兑换额度（GPT Free 免费账号勿下）。",
+    summary: "按规格发放卡密兑换额度（GPT Free 免费账号勿下）。",
     description: CODEX_POINTS_DESC,
     cost_cny: 100,
     price_cny: 115,
@@ -645,11 +645,7 @@ export function upsertCatalog(database: Database.Database) {
       @shop16688_goods_no, @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
     )
     ON CONFLICT(slug) DO UPDATE SET
-      name = excluded.name,
-      summary = excluded.summary,
-      description = excluded.description,
       cost_cny = excluded.cost_cny,
-      price_cny = excluded.price_cny,
       daitu_code = excluded.daitu_code,
       daitu_race = excluded.daitu_race,
       shop16688_goods_no = CASE
@@ -659,7 +655,6 @@ export function upsertCatalog(database: Database.Database) {
       fulfill_type = excluded.fulfill_type,
       channel_tag = excluded.channel_tag,
       account_warning = excluded.account_warning,
-      visible = excluded.visible,
       sort_order = excluded.sort_order
   `);
 

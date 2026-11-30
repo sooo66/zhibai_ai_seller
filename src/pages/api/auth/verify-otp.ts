@@ -6,20 +6,13 @@ import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
 export const prerender = false;
 
 const schema = z.object({
-  email: z.string().email("请输入有效的邮箱地址"),
+  email: z.email("请输入有效的邮箱地址").max(254),
   code: z.string().regex(/^\d{6}$/, "请输入 6 位数字验证码"),
 });
 
-function clientIp(request: Request) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "local"
-  );
-}
 
-export const POST: APIRoute = async ({ request, cookies }) => {
-  const ip = clientIp(request);
+export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
+  const ip = clientAddress;
   const ipKey = clientKey(ip, "verify-otp-ip-10m");
   let emailRateKey: string | null = null;
 

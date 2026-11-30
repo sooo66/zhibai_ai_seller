@@ -1,3 +1,4 @@
+import { env } from "./env";
 import { getUsdtConfig } from "./payment";
 import type { TronTransfer } from "./tron";
 
@@ -25,6 +26,7 @@ type EvmLog = {
   transactionHash?: string;
   blockNumber?: string;
   removed?: boolean;
+  logIndex?: string;
 };
 
 type EvmReceipt = {
@@ -55,20 +57,6 @@ function addressToTopic(addr: string) {
 function topicToAddress(topic: string) {
   const clean = topic.trim().toLowerCase().replace(/^0x/, "");
   return `0x${clean.slice(-40)}`;
-}
-
-function hexUnitsToUsdt(hexData: string, decimals = 6): number {
-  if (!hexData || hexData === "0x") return 0;
-  try {
-    const raw = BigInt(hexData);
-    const scale = BigInt(10 ** decimals);
-    const whole = raw / scale;
-    const frac = raw % scale;
-    const combined = Number(whole) + Number(frac) / 10 ** decimals;
-    return Math.round(combined * 1e6) / 1e6;
-  } catch {
-    return 0;
-  }
 }
 
 async function rpcCall<T>(
@@ -103,25 +91,39 @@ function pruneCache() {
   }
 }
 
-function decodeTransferLog(log: EvmLog): TronTransfer | null {
-  if (log.removed) return null;
+function decodeTransferLog(log: EvmLog, blockTimestamp: number): TronTransfer | null {
   const topics = log.topics || [];
-  if (topics.length < 3) return null;
-  if (topics[0]?.toLowerCase() !== TRANSFER_TOPIC) return null;
-  if (!log.transactionHash || !log.data) return null;
-
-  const from = topicToAddress(topics[1]);
-  const to = topicToAddress(topics[2]);
-  const amountUsdt = hexUnitsToUsdt(log.data, 6);
-  if (amountUsdt <= 0) return null;
-
+  if (log.removed || topics.length !== 3 || topics[0]?.toLowerCase() !== TRANSFER_TOPIC
+      || !/^0x0{24}[a-f0-9]{40}$/i.test(topics[2])
+      || !log.transactionHash || !/^0x[a-f0-9]{64}$/i.test(log.transactionHash)
+      || !log.data || !/^0x[a-f0-9]{64}$/i.test(log.data)) return null;
+  const amountAtomic = BigInt(log.data);
+  if (amountAtomic <= 0n) return null;
   return {
     txId: log.transactionHash.toLowerCase(),
-    to,
-    from,
-    amountUsdt,
-    confirmed: true,
+    to: topicToAddress(topics[2]),
+    amountUsdt: Number(amountAtomic) / 1e6,
+    amountAtomic,
+    blockTimestamp,
   };
+}
+
+async function confirmedHeight(cfg: ReturnType<typeof getUsdtConfig>) {
+  const chain = await rpcCall<string>(cfg.rpcUrl, "eth_chainId", []);
+  if (Number(chain) !== cfg.chainId) throw new Error("收款网络配置有误");
+  const depth = Number(env("XLAYER_MIN_CONFIRMATIONS", "64"));
+  const latest = Number(await rpcCall<string>(cfg.rpcUrl, "eth_blockNumber", []));
+  if (!Number.isSafeInteger(depth) || depth < 2 || !Number.isSafeInteger(latest)) {
+    throw new Error("链上确认配置有误");
+  }
+  return latest - depth + 1;
+}
+
+async function blockTime(rpcUrl: string, height: string) {
+  const block = await rpcCall<{ timestamp?: string } | null>(rpcUrl, "eth_getBlockByNumber", [height, false]);
+  const timestamp = Number(block?.timestamp) * 1000;
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0) throw new Error("无法读取链上交易时间");
+  return timestamp;
 }
 
 /**
@@ -149,8 +151,8 @@ export async function fetchRecentXLayerUsdtTransfersTo(
         return [];
       }
 
-      const latestHex = await rpcCall<string>(cfg.rpcUrl, "eth_blockNumber", []);
-      const latestBlock = parseInt(latestHex, 16);
+      const latestBlock = await confirmedHeight(cfg);
+      const blockTimes = new Map<string, number>();
       if (!Number.isFinite(latestBlock) || latestBlock <= 0) {
         return Array.from(recentCache.values()).map((x) => x.transfer);
       }
@@ -177,13 +179,18 @@ export async function fetchRecentXLayerUsdtTransfersTo(
         ]);
 
         for (const log of logs || []) {
-          const decoded = decodeTransferLog(log);
-          if (!decoded) continue;
-          if (decoded.to.toLowerCase() !== targetAddr) continue;
-          recentCache.set(decoded.txId, {
-            transfer: decoded,
-            seenAt: Date.now(),
-          });
+          if (!log.address || normalizeEvmAddress(log.address) !== normalizeEvmAddress(cfg.contract)
+              || !log.blockNumber || !log.transactionHash) continue;
+          const cacheKey = `${log.transactionHash.toLowerCase()}:${log.logIndex || ""}`;
+          if (recentCache.has(cacheKey)) continue;
+          let timestamp = blockTimes.get(log.blockNumber);
+          if (!timestamp) {
+            timestamp = await blockTime(cfg.rpcUrl, log.blockNumber);
+            blockTimes.set(log.blockNumber, timestamp);
+          }
+          const decoded = decodeTransferLog(log, timestamp);
+          if (!decoded || decoded.to !== targetAddr) continue;
+          recentCache.set(cacheKey, { transfer: decoded, seenAt: Date.now() });
         }
 
         lastScannedBlock = chunkEnd;
@@ -231,10 +238,12 @@ export async function getXLayerUsdtTransferByTxId(
     return null; // Pending or not yet indexed
   }
 
-  if (receipt.status && receipt.status !== "0x1") {
+  if (receipt.status !== "0x1" || receipt.transactionHash?.toLowerCase() !== normalized) {
     throw new Error("该笔链上交易执行失败（已回滚），请核对转账记录");
   }
 
+  if (Number(receipt.blockNumber) > await confirmedHeight(cfg)) return null;
+  const timestamp = await blockTime(cfg.rpcUrl, receipt.blockNumber);
   const expectedContract = normalizeEvmAddress(cfg.contract);
   const expectedMerchant = normalizeEvmAddress(cfg.address);
 
@@ -243,22 +252,15 @@ export async function getXLayerUsdtTransferByTxId(
     if (!log.address || normalizeEvmAddress(log.address) !== expectedContract) {
       continue;
     }
-    const decoded = decodeTransferLog({
-      ...log,
-      transactionHash: log.transactionHash || normalized,
-    });
-    if (decoded) matchingTransfers.push(decoded);
+    const decoded = decodeTransferLog({ ...log, transactionHash: normalized }, timestamp);
+    if (decoded?.to === expectedMerchant) matchingTransfers.push(decoded);
   }
 
-  if (matchingTransfers.length === 0) {
+  if (matchingTransfers.length !== 1) {
     throw new Error(
       `未在该交易中检测到 ${cfg.networkDisplay} 的 USDT 转账记录，请确认网络与币种是否正确`,
     );
   }
 
-  // Prefer the transfer directed to our merchant address (handles multi-hop router txs)
-  const exact = matchingTransfers.find(
-    (t) => normalizeEvmAddress(t.to) === expectedMerchant,
-  );
-  return exact || matchingTransfers[0];
+  return matchingTransfers[0];
 }

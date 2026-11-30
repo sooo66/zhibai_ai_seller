@@ -2,30 +2,23 @@ import type { APIRoute } from "astro";
 import { z } from "zod";
 import { requestEmailOtp } from "../../../lib/auth";
 import { verifyAndConsumeCaptcha } from "../../../lib/captcha";
-import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
+import { takeAttempt, clientKey } from "../../../lib/rate-limit";
 
 export const prerender = false;
 
 const schema = z.object({
-  email: z.string().email("请输入有效的邮箱地址"),
+  email: z.email("请输入有效的邮箱地址").max(254),
   captchaId: z.string().min(8, "请先加载图形验证码"),
   captchaCode: z.string().regex(/^[A-Za-z0-9]{4}$/, "请输入 4 位图形验证码"),
 });
 
-function clientIp(request: Request) {
-  return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip") ||
-    "local"
-  );
-}
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ request, clientAddress }) => {
   try {
     const body = schema.parse(await request.json());
-    const ip = clientIp(request);
+    const ip = clientAddress;
 
-    // Layer 1: Single-use SVG graphic captcha (prevents automated bombing & replay)
+    // Layer 1: Single-use captcha
     if (!verifyAndConsumeCaptcha(body.captchaId, body.captchaCode)) {
       return new Response(
         JSON.stringify({
@@ -40,8 +33,8 @@ export const POST: APIRoute = async ({ request }) => {
     const ipTenMinKey = clientKey(ip, "send-otp-ip-10m");
     const ipHourKey = clientKey(ip, "send-otp-ip-1h");
     if (
-      !allowAttempt(ipTenMinKey, 8, 10 * 60_000) ||
-      !allowAttempt(ipHourKey, 15, 60 * 60_000)
+      !takeAttempt(ipTenMinKey, 8, 10 * 60_000) ||
+      !takeAttempt(ipHourKey, 15, 60 * 60_000)
     ) {
       return new Response(
         JSON.stringify({ error: "当前网络请求验证码过于频繁，请稍后再试" }),
@@ -51,8 +44,6 @@ export const POST: APIRoute = async ({ request }) => {
 
     // Layer 3 + 4: Per-email 60s cooldown, hourly email cap, and global daily Resend cap
     const res = await requestEmailOtp(body.email);
-    recordFail(ipTenMinKey, 10 * 60_000);
-    recordFail(ipHourKey, 60 * 60_000);
 
     return new Response(
       JSON.stringify({

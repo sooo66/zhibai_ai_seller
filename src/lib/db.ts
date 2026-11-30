@@ -4,7 +4,9 @@ import fs from "fs";
 import path from "path";
 import { upsertCatalog } from "./catalog";
 import { env } from "./env";
+import { encryptOrderSecret, isEncryptedOrderSecret } from "./order-secret";
 import { hashQueryPassword } from "./query-password";
+import { paymentConfigKey } from "./payment";
 import { allocateUniqueUsdtAmount, getPaymentTtlMinutes } from "./usdt-amount";
 
 export type FulfillType = "card" | "account" | "manual";
@@ -68,6 +70,7 @@ export type Order = {
   fulfill_status: "none" | "processing" | "done" | "error";
   payment_channel: string;
   payment_tx_id: string | null;
+  payment_config: string | null;
   shop16688_trade_no: string | null;
   expires_at: string | null;
   daitu_trade_no: string | null;
@@ -100,6 +103,9 @@ function migrateSchema(database: Database.Database) {
       `ALTER TABLE orders ADD COLUMN payment_channel TEXT NOT NULL DEFAULT 'usdt_trc20'`,
     );
   }
+  if (!columnExists(database, "orders", "payment_config")) {
+    database.exec("ALTER TABLE orders ADD COLUMN payment_config TEXT");
+  }
   if (!columnExists(database, "orders", "payment_tx_id")) {
     database.exec(`ALTER TABLE orders ADD COLUMN payment_tx_id TEXT`);
   }
@@ -110,6 +116,9 @@ function migrateSchema(database: Database.Database) {
     database.exec(
       `ALTER TABLE orders ADD COLUMN query_password_hash TEXT NOT NULL DEFAULT ''`,
     );
+  }
+  if (!columnExists(database, "orders", "fulfill_started_at")) {
+    database.exec("ALTER TABLE orders ADD COLUMN fulfill_started_at INTEGER");
   }
   if (!columnExists(database, "orders", "user_id")) {
     database.exec(`ALTER TABLE orders ADD COLUMN user_id INTEGER`);
@@ -154,6 +163,12 @@ function migrateSchema(database: Database.Database) {
   }
 
   database.exec(`
+    CREATE TABLE IF NOT EXISTS rate_limits (key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_rate_limit_expiry ON rate_limits(expires_at);
+    CREATE TABLE IF NOT EXISTS captcha_challenges (id TEXT PRIMARY KEY, answer_hash TEXT NOT NULL, expires_at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_captcha_expiry ON captcha_challenges(expires_at);
+    CREATE TABLE IF NOT EXISTS admin_otp_steps (step INTEGER PRIMARY KEY);
+    CREATE TABLE IF NOT EXISTS admin_sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       email TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -203,6 +218,7 @@ function migrateSchema(database: Database.Database) {
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_shop16688_trade_no
      ON orders(shop16688_trade_no) WHERE shop16688_trade_no IS NOT NULL`,
   );
+  database.exec("CREATE INDEX IF NOT EXISTS idx_payment_tx_normalized ON orders(lower(payment_tx_id))");
   database.exec(
     `CREATE INDEX IF NOT EXISTS idx_orders_email_pwd
      ON orders(email, query_password_hash)`,
@@ -233,9 +249,11 @@ export function getDb() {
   if (db) return db;
   const dbPath = resolveDbPath();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  db = new Database(dbPath);
-  db.pragma("journal_mode = WAL");
-  db.exec(`
+  const database = new Database(dbPath);
+  database.pragma("journal_mode = WAL");
+  database.pragma("busy_timeout = 5000");
+  database.pragma("secure_delete = ON");
+  database.exec(`
     CREATE TABLE IF NOT EXISTS products (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       slug TEXT NOT NULL UNIQUE,
@@ -271,8 +289,20 @@ export function getDb() {
       FOREIGN KEY(product_id) REFERENCES products(id)
     );
   `);
-  migrateSchema(db);
-  upsertCatalog(db);
+  database.transaction(() => migrateSchema(database)).immediate();
+  upsertCatalog(database);
+  database.transaction(() => {
+    const rows = database.prepare(`SELECT order_no, deliver_secret FROM orders WHERE deliver_secret IS NOT NULL
+      AND deliver_secret NOT LIKE 'aes-gcm:v1:%' AND deliver_secret <> '已下单，请稍后查单或联系客服'`)
+      .all() as { order_no: string; deliver_secret: string }[];
+    const update = database.prepare("UPDATE orders SET deliver_secret = ? WHERE order_no = ?");
+    for (const row of rows) {
+      if (!isEncryptedOrderSecret(row.deliver_secret)) {
+        update.run(encryptOrderSecret(row.deliver_secret, row.order_no), row.order_no);
+      }
+    }
+  }).immediate();
+  db = database;
   return db;
 }
 
@@ -424,19 +454,10 @@ export function createEmailOtp(input: {
 }) {
   const normalized = input.email.trim().toLowerCase();
   const database = getDb();
-  // Invalidate any prior unused OTP for this email
-  database
-    .prepare(
-      `UPDATE email_otps SET consumed_at = datetime('now')
-       WHERE email = ? COLLATE NOCASE AND consumed_at IS NULL`,
-    )
-    .run(normalized);
-  database
-    .prepare(
-      `INSERT INTO email_otps (email, code_hash, expires_at)
-       VALUES (?, ?, datetime('now', ?))`,
-    )
-    .run(normalized, input.codeHash, `+${input.ttlMinutes} minutes`);
+  return Number(database.prepare(
+    `INSERT INTO email_otps (email, code_hash, expires_at)
+     VALUES (?, ?, datetime('now', ?))`,
+  ).run(normalized, input.codeHash, `+${input.ttlMinutes} minutes`).lastInsertRowid);
 }
 
 export function getActiveOtpForEmail(email: string) {
@@ -458,9 +479,9 @@ export function incrementOtpAttempts(id: number) {
 }
 
 export function consumeEmailOtp(id: number) {
-  getDb()
-    .prepare("UPDATE email_otps SET consumed_at = datetime('now') WHERE id = ?")
-    .run(id);
+  return getDb()
+    .prepare("UPDATE email_otps SET consumed_at = datetime('now') WHERE id = ? AND consumed_at IS NULL AND expires_at > datetime('now')")
+    .run(id).changes === 1;
 }
 
 export function insertUserSession(input: {
@@ -549,37 +570,40 @@ export function createOrder(input: {
   paymentChannel?: "usdt_trc20" | "alipay_16688";
 }) {
   const database = getDb();
-  const orderNo = `Z${Date.now()}${Math.floor(Math.random() * 900 + 100)}`;
+  const orderNo = `Z${crypto.randomBytes(16).toString("hex")}`;
   const channel = input.paymentChannel || "usdt_trc20";
-  const amountUsdt =
-    channel === "usdt_trc20"
-      ? allocateUniqueUsdtAmount(database, input.product.price_cny)
-      : 0;
-  const ttl = getPaymentTtlMinutes();
-  const queryPasswordHash = input.queryPassword
-    ? hashQueryPassword(input.queryPassword)
-    : "";
+  return database.transaction(() => {
+    const amountUsdt =
+      channel === "usdt_trc20"
+        ? allocateUniqueUsdtAmount(database, input.product.price_cny)
+        : 0;
+    const ttl = getPaymentTtlMinutes();
+    const queryPasswordHash = input.queryPassword
+      ? hashQueryPassword(input.queryPassword)
+      : "";
 
-  database
-    .prepare(
-      `INSERT INTO orders (
-        order_no, product_id, product_name, user_id, email, query_password_hash,
-        amount_cny, amount_usdt, payment_channel, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`,
-    )
-    .run(
-      orderNo,
-      input.product.id,
-      input.product.name,
-      input.userId ?? null,
-      input.email.trim().toLowerCase(),
-      queryPasswordHash,
-      input.product.price_cny,
-      amountUsdt,
-      channel,
-      `+${ttl} minutes`,
-    );
-  return getOrderByNo(orderNo)!;
+    database
+      .prepare(
+        `INSERT INTO orders (
+          order_no, product_id, product_name, user_id, email, query_password_hash,
+          amount_cny, amount_usdt, payment_channel, payment_config, expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`,
+      )
+      .run(
+        orderNo,
+        input.product.id,
+        input.product.name,
+        input.userId ?? null,
+        input.email.trim().toLowerCase(),
+        queryPasswordHash,
+        input.product.price_cny,
+        amountUsdt,
+        channel,
+        channel === "usdt_trc20" ? paymentConfigKey() : null,
+        `+${ttl} minutes`,
+      );
+    return getOrderByNo(orderNo)!;
+  }).immediate();
 }
 
 export function getOrderByNo(orderNo: string) {
@@ -588,32 +612,13 @@ export function getOrderByNo(orderNo: string) {
     .get(orderNo) as Order | undefined;
 }
 
-export function findOrder(orderNo: string, email: string) {
-  return getDb()
-    .prepare(
-      "SELECT * FROM orders WHERE order_no = ? AND email = ? COLLATE NOCASE",
-    )
-    .get(orderNo, email.trim().toLowerCase()) as Order | undefined;
-}
-
-export function findOrdersByVerifiedEmail(email: string, userId?: number) {
-  const normalized = email.trim().toLowerCase();
-  if (userId) {
-    return getDb()
-      .prepare(
-        `SELECT * FROM orders
-         WHERE user_id = ? OR email = ? COLLATE NOCASE
-         ORDER BY id DESC`,
-      )
-      .all(userId, normalized) as Order[];
-  }
-  return getDb()
-    .prepare(
-      `SELECT * FROM orders
-       WHERE email = ? COLLATE NOCASE
-       ORDER BY id DESC`,
-    )
-    .all(normalized) as Order[];
+export function findOrdersByVerifiedEmail(email: string, userId: number, before: number, limit: number) {
+  return getDb().prepare(`
+    SELECT o.*, COALESCE(p.fulfill_type, 'card') AS fulfill_type
+    FROM orders o LEFT JOIN products p ON p.id = o.product_id
+    WHERE o.id < ? AND (o.user_id = ? OR (o.user_id IS NULL AND o.email = ? COLLATE NOCASE))
+    ORDER BY o.id DESC LIMIT ?
+  `).all(before, userId, email.trim().toLowerCase(), limit) as (Order & { fulfill_type: FulfillType })[];
 }
 
 export function findOrdersByEmailAndPasswordHash(
@@ -641,36 +646,27 @@ export function findOrderByNoAndPasswordHash(
     .get(orderNo, queryPasswordHash) as Order | undefined;
 }
 
-export function findPendingOrderByUsdtAmount(amountUsdt: number) {
-  return getDb()
-    .prepare(
-      `SELECT * FROM orders
-       WHERE payment_channel = 'usdt_trc20'
-         AND payment_status IN ('pending', 'confirming')
-         AND ABS(amount_usdt - ?) < 0.001
-         AND (expires_at IS NULL OR expires_at > datetime('now'))
-       ORDER BY id ASC LIMIT 1`,
-    )
-    .get(amountUsdt) as Order | undefined;
+export function findOrdersForChainPayment(amountUsdt: number, timestamp: number) {
+  const time = new Date(timestamp).toISOString().slice(0, 19).replace("T", " ");
+  return getDb().prepare(`
+    SELECT * FROM orders
+    WHERE payment_channel = 'usdt_trc20' AND amount_usdt = ?
+      AND (payment_config IS NULL OR payment_config = ?)
+      AND payment_status IN ('pending', 'confirming', 'expired')
+      AND created_at <= ? AND (expires_at IS NULL OR expires_at > ?)
+    LIMIT 2
+  `).all(amountUsdt, paymentConfigKey(), time, time) as Order[];
 }
 
-export function findOrderByPaymentTx(txId: string) {
-  return getDb()
-    .prepare("SELECT * FROM orders WHERE payment_tx_id = ?")
-    .get(txId) as Order | undefined;
-}
-
-export function findOrderByShop16688TradeNo(tradeNo: string) {
-  return getDb()
-    .prepare("SELECT * FROM orders WHERE shop16688_trade_no = ?")
-    .get(tradeNo) as Order | undefined;
-}
-
-export function setOrderShop16688TradeNo(orderNo: string, tradeNo: string) {
-  getDb()
-    .prepare("UPDATE orders SET shop16688_trade_no = ? WHERE order_no = ?")
-    .run(tradeNo, orderNo);
-  return getOrderByNo(orderNo);
+export function listOrdersAwaitingFulfillment() {
+  return getDb().prepare(`
+    SELECT * FROM orders WHERE payment_status = 'paid'
+      AND (fulfill_status = 'none' OR
+        (daitu_trade_no IS NOT NULL AND COALESCE(fulfill_started_at, 0) < unixepoch() - 120
+          AND (fulfill_status IN ('error', 'processing')
+            OR (fulfill_status = 'done' AND (deliver_secret IS NULL OR deliver_secret = '已下单，请稍后查单或联系客服')))))
+    ORDER BY coalesce(fulfill_started_at, 0), id LIMIT 8
+  `).all() as Order[];
 }
 
 /* ---------------- Redeem Vouchers (16688 Auto-Card -> Magfield Fulfill) ---------------- */
@@ -761,14 +757,24 @@ export function claimVoucherForOrder(input: {
     if (row.status === "void") {
       throw new Error("该提货码已作废，请联系客服核查");
     }
-    if (row.status === "redeemed") {
-      if (row.redeemed_order_no === input.orderNo) {
-        return { voucherId: row.id, alreadyClaimed: true };
-      }
-      throw new Error("该提货码已被其他订单兑换使用");
-    }
     if (row.product_slug !== input.productSlug) {
-      throw new Error("该提货码对应的套餐与当前订单不一致，请核对所购规格");
+      throw new Error("提货码与当前套餐不匹配");
+    }
+
+    const order = getOrderByNo(input.orderNo);
+    const ref = `VOUCHER:${row.id}`;
+    if (!order || order.payment_channel !== "alipay_16688" || order.payment_status === "manual_review"
+        || (order.payment_status === "paid" && order.payment_tx_id !== ref)) {
+      throw new Error("该订单无法使用此提货码");
+    }
+
+    const mark = () => database.prepare(`UPDATE orders SET payment_status = 'paid',
+      paid_at = COALESCE(paid_at, datetime('now')), payment_tx_id = ?, shop16688_trade_no = ?
+      WHERE order_no = ?`).run(ref, ref, input.orderNo);
+    if (row.status === "redeemed") {
+      if (row.redeemed_order_no !== input.orderNo) throw new Error("该提货码已使用");
+      mark();
+      return { voucherId: row.id, alreadyClaimed: true };
     }
 
     const res = database
@@ -785,10 +791,11 @@ export function claimVoucherForOrder(input: {
     if (res.changes !== 1) {
       throw new Error("提货码状态已变更，请重试");
     }
+    mark();
     return { voucherId: row.id, alreadyClaimed: false };
   });
 
-  return tx();
+  return tx.immediate();
 }
 
 export function listVoucherStatsBySlug(): Record<
@@ -820,46 +827,26 @@ export function listOrders(limit = 100) {
     .all(limit) as Order[];
 }
 
-export function listOpenPaymentOrders() {
-  return getDb()
-    .prepare(
-      `SELECT * FROM orders
-       WHERE payment_status IN ('pending', 'confirming')
-       ORDER BY id ASC`,
-    )
-    .all() as Order[];
-}
-
-export function setPaymentStatus(
-  orderNo: string,
-  status: PaymentStatus,
-  extra?: { payment_tx_id?: string | null },
-) {
-  if (extra?.payment_tx_id !== undefined) {
-    getDb()
-      .prepare(
-        `UPDATE orders SET payment_status = ?, payment_tx_id = COALESCE(?, payment_tx_id),
-         paid_at = CASE WHEN ? = 'paid' THEN datetime('now') ELSE paid_at END
-         WHERE order_no = ?`,
+export function claimFulfillment(orderNo: string) {
+  return getDb().prepare(`
+    UPDATE orders SET fulfill_status = 'processing', fulfill_started_at = unixepoch()
+    WHERE order_no = ? AND payment_status = 'paid'
+      AND (
+        fulfill_status = 'none'
+        OR (daitu_trade_no IS NOT NULL AND (
+          fulfill_status = 'error' OR (fulfill_status = 'done'
+            AND (deliver_secret IS NULL OR deliver_secret = '已下单，请稍后查单或联系客服'))
+          OR (fulfill_status = 'processing' AND COALESCE(fulfill_started_at, 0) < unixepoch() - 120)
+        ))
       )
-      .run(status, extra.payment_tx_id, status, orderNo);
-  } else {
-    getDb()
-      .prepare(
-        `UPDATE orders SET payment_status = ?,
-         paid_at = CASE WHEN ? = 'paid' THEN datetime('now') ELSE paid_at END
-         WHERE order_no = ?`,
-      )
-      .run(status, status, orderNo);
-  }
-  return getOrderByNo(orderNo);
+  `).run(orderNo).changes === 1;
 }
 
 export function markOrderPaid(orderNo: string, paymentTxId?: string | null) {
   getDb()
     .prepare(
-      `UPDATE orders SET payment_status = 'paid', paid_at = datetime('now'),
-       payment_tx_id = COALESCE(?, payment_tx_id) WHERE order_no = ?`,
+      `UPDATE orders SET payment_status = 'paid', paid_at = COALESCE(paid_at, datetime('now')),
+       payment_tx_id = COALESCE(?, payment_tx_id) WHERE order_no = ? AND payment_status <> 'paid'`,
     )
     .run(paymentTxId ?? null, orderNo);
   return getOrderByNo(orderNo);
@@ -892,13 +879,14 @@ export function markOrderFulfillResult(
         daitu_trade_no = COALESCE(?, daitu_trade_no),
         deliver_secret = COALESCE(?, deliver_secret),
         fulfill_error = ?,
+        fulfill_started_at = unixepoch(),
         fulfilled_at = CASE WHEN ? = 'done' THEN datetime('now') ELSE fulfilled_at END
       WHERE order_no = ?`,
     )
     .run(
       result.fulfill_status,
       result.daitu_trade_no ?? null,
-      result.deliver_secret ?? null,
+      result.deliver_secret ? encryptOrderSecret(result.deliver_secret, orderNo) : null,
       result.fulfill_error ?? null,
       result.fulfill_status,
       orderNo,

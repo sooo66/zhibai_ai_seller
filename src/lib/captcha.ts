@@ -1,138 +1,74 @@
-import crypto from "crypto";
+import crypto from "node:crypto";
+import { PNG } from "pngjs";
+import { getDb } from "./db";
 import { env } from "./env";
 
-const CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // Excludes 0/O, 1/I/l for crisp readability
-const CAPTCHA_TTL_MS = 5 * 60_000;
-const MAX_ACTIVE_CAPTCHAS = 2000;
-
-type CaptchaEntry = {
-  answerHash: string;
-  expiresAt: number;
+// Five columns by seven rows. Exclude easily confused letters and digits.
+const GLYPHS = {
+  A: [14, 17, 17, 31, 17, 17, 17], C: [14, 17, 16, 16, 16, 17, 14],
+  E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16],
+  H: [17, 17, 17, 31, 17, 17, 17], K: [17, 18, 20, 24, 20, 18, 17],
+  M: [17, 27, 21, 21, 17, 17, 17], N: [17, 25, 21, 19, 17, 17, 17],
+  R: [30, 17, 17, 30, 20, 18, 17], T: [31, 4, 4, 4, 4, 4, 4],
+  U: [17, 17, 17, 17, 17, 17, 14], X: [17, 17, 10, 4, 10, 17, 17],
+  Y: [17, 17, 10, 4, 4, 4, 4], "3": [30, 1, 1, 14, 1, 1, 30],
+  "4": [2, 6, 10, 18, 31, 2, 2], "5": [31, 16, 16, 30, 1, 1, 30],
+  "7": [31, 1, 2, 4, 8, 8, 8], "8": [14, 17, 17, 14, 17, 17, 14],
 };
-
-const store = new Map<string, CaptchaEntry>();
-
-function captchaSecret() {
-  return (
-    env("SESSION_SECRET") ||
-    env("QUERY_PASSWORD_PEPPER") ||
-    env("ADMIN_PASSWORD", "magfield-captcha-secret")
-  );
-}
+const CHARS = Object.keys(GLYPHS) as (keyof typeof GLYPHS)[];
+const TTL = 300;
 
 function hashAnswer(id: string, code: string) {
-  return crypto
-    .createHmac("sha256", captchaSecret())
-    .update(`captcha:${id}:${code.trim().toUpperCase()}`)
-    .digest("hex");
+  const key = env("SESSION_SECRET") || env("QUERY_PASSWORD_PEPPER") || env("ADMIN_PASSWORD");
+  if (!key && import.meta.env.PROD) throw new Error("未配置验证码密钥");
+  return crypto.createHmac("sha256", key || "local-only").update(`captcha:${id}:${code.trim().toUpperCase()}`).digest("hex");
 }
 
-function pruneExpired(now: number) {
-  for (const [k, v] of store) {
-    if (v.expiresAt <= now) store.delete(k);
+function renderCaptcha(code: (keyof typeof GLYPHS)[]) {
+  const image = new PNG({ width: 118, height: 40 });
+  image.data.fill(248);
+  function pixel(x: number, y: number, r: number, g: number, b: number) {
+    const offset = (image.width * y + x) * 4;
+    image.data.set([r, g, b, 255], offset);
   }
-  while (store.size >= MAX_ACTIVE_CAPTCHAS) {
-    const oldest = store.keys().next().value;
-    if (!oldest) break;
-    store.delete(oldest);
+  for (let y = 0; y < image.height; y++) {
+    for (let x = 0; x < image.width; x++) pixel(x, y, 248, 250, 252);
   }
-}
-
-function randInt(min: number, max: number) {
-  return crypto.randomInt(min, max + 1);
-}
-
-function renderCaptchaSvg(code: string) {
-  const width = 118;
-  const height = 40;
-  const palette = ["#0f172a", "#1d4ed8", "#1e3a8a", "#334155"];
-
-  // Subtle magnetic-cobalt interference arcs
-  const curves: string[] = [];
-  for (let i = 0; i < 3; i++) {
-    const y1 = randInt(6, height - 6);
-    const y2 = randInt(6, height - 6);
-    const cy = randInt(2, height - 2);
-    const cx = randInt(30, width - 30);
-    const stroke = i === 0 ? "rgba(37,99,235,0.28)" : "rgba(15,23,42,0.16)";
-    curves.push(
-      `<path d="M 4 ${y1} Q ${cx} ${cy} ${width - 4} ${y2}" fill="none" stroke="${stroke}" stroke-width="1.3" stroke-linecap="round"/>`,
-    );
+  for (let i = 0; i < 260; i++) {
+    pixel(crypto.randomInt(image.width), crypto.randomInt(image.height), 160, 178, 209);
   }
-
-  // Subtle background noise dots
-  const dots: string[] = [];
-  for (let i = 0; i < 16; i++) {
-    const x = randInt(5, width - 5);
-    const y = randInt(4, height - 4);
-    const r = (randInt(8, 16) / 10).toFixed(1);
-    const fill = i % 3 === 0 ? "rgba(37,99,235,0.26)" : "rgba(15,23,42,0.18)";
-    dots.push(`<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`);
-  }
-
-  // Jittered & rotated characters
-  const letters = code
-    .split("")
-    .map((ch, idx) => {
-      const x = 18 + idx * 24 + randInt(-2, 2);
-      const y = 27 + randInt(-3, 3);
-      const rot = randInt(-16, 16);
-      const fill = palette[randInt(0, palette.length - 1)];
-      const size = randInt(21, 24);
-      return `<text x="${x}" y="${y}" font-family="'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace" font-size="${size}" font-weight="700" fill="${fill}" transform="rotate(${rot} ${x} ${y})">${ch}</text>`;
-    })
-    .join("");
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-  <rect width="${width}" height="${height}" rx="8" fill="#f8fafc"/>
-  ${dots.join("")}
-  ${curves.join("")}
-  ${letters}
-</svg>`;
+  code.forEach((char, i) => {
+    const xOffset = 12 + i * 25 + crypto.randomInt(-3, 4);
+    const yOffset = 10 + crypto.randomInt(-4, 5);
+    const lean = crypto.randomInt(-1, 2);
+    GLYPHS[char].forEach((row, y) => {
+      for (let x = 0; x < 5; x++) {
+        if (!(row & (1 << (4 - x)))) continue;
+        for (let dy = 0; dy < 3; dy++) {
+          for (let dx = 0; dx < 3; dx++) {
+            pixel(xOffset + x * 3 + dx + Math.floor(y / 2) * lean, yOffset + y * 3 + dy, 30, 58, 138);
+          }
+        }
+      }
+    });
+  });
+  return `data:image/png;base64,${PNG.sync.write(image).toString("base64")}`;
 }
 
 export function createCaptchaChallenge() {
-  const now = Date.now();
-  pruneExpired(now);
-
-  let code = "";
-  for (let i = 0; i < 4; i++) {
-    code += CHARS[crypto.randomInt(0, CHARS.length)];
-  }
+  const code = Array.from({ length: 4 }, () => CHARS[crypto.randomInt(CHARS.length)]);
   const captchaId = crypto.randomBytes(16).toString("hex");
-  store.set(captchaId, {
-    answerHash: hashAnswer(captchaId, code),
-    expiresAt: now + CAPTCHA_TTL_MS,
-  });
-
-  const svg = renderCaptchaSvg(code);
-  const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
-  return {
-    captchaId,
-    svgDataUrl,
-    expiresInSec: Math.floor(CAPTCHA_TTL_MS / 1000),
-  };
+  const db = getDb();
+  db.prepare("DELETE FROM captcha_challenges WHERE expires_at <= unixepoch()").run();
+  db.prepare("INSERT INTO captcha_challenges (id, answer_hash, expires_at) VALUES (?, ?, unixepoch() + ?)")
+    .run(captchaId, hashAnswer(captchaId, code.join("")), TTL);
+  return { captchaId, imageDataUrl: renderCaptcha(code), expiresInSec: TTL };
 }
 
-/**
- * Verifies a captcha challenge and ALWAYS consumes (deletes) it immediately
- * so neither valid nor invalid challenges can be replayed or brute-forced.
- */
-export function verifyAndConsumeCaptcha(captchaId: string, userInput: string): boolean {
-  const id = captchaId.trim();
-  const code = userInput.trim();
-  if (!id || !/^[A-Za-z0-9]{4}$/.test(code)) {
-    if (id) store.delete(id);
-    return false;
-  }
-
-  const entry = store.get(id);
-  store.delete(id); // Always single-use!
-  if (!entry || entry.expiresAt <= Date.now()) {
-    return false;
-  }
-
-  const actual = Buffer.from(hashAnswer(id, code));
-  const expected = Buffer.from(entry.answerHash);
-  return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+export function verifyAndConsumeCaptcha(id: string, answer: string): boolean {
+  if (!/^[a-f0-9]{32}$/.test(id) || !/^[a-z0-9]{4}$/i.test(answer)) return false;
+  const row = getDb().prepare("DELETE FROM captcha_challenges WHERE id = ? RETURNING answer_hash, expires_at")
+    .get(id) as { answer_hash: string; expires_at: number } | undefined;
+  return Boolean(row && row.expires_at > Date.now() / 1000
+    && crypto.timingSafeEqual(Buffer.from(row.answer_hash), Buffer.from(hashAnswer(id, answer))));
 }

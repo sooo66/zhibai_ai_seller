@@ -11,7 +11,3 @@ export function listPaymentProviders(): PaymentProvider[] {
 export function listEnabledPaymentProviders(): PaymentProvider[] {
   return listPaymentProviders().filter((p) => p.enabled);
 }
-
-export function getPaymentProvider(id: string) {
-  return listPaymentProviders().find((p) => p.id === id);
-}

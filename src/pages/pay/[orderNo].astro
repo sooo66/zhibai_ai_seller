@@ -1,22 +1,26 @@
 ---
+import QRCode from "qrcode";
+import { tronAddress } from "../../lib/tron";
 import PageLayout from "../../layouts/PageLayout.astro";
 import { getSessionUser } from "../../lib/auth";
+import { isDaituDryRun } from "../../lib/daitu";
 import { getFreshDaituStock, getStockCount, isInStock } from "../../lib/daitu-stock";
 import { expireOpenOrders, getOrderByNo, getProductById } from "../../lib/db";
-import { env } from "../../lib/env";
+import { devToolsEnabled } from "../../lib/env";
+import { ownsOrder } from "../../lib/order-access";
 import { getFulfillGuide } from "../../lib/fulfill-guide";
-import { getUsdtConfig, paymentStatusLabel } from "../../lib/payment";
+import { getUsdtConfig, paymentConfigKey, paymentStatusLabel } from "../../lib/payment";
 import { resolveShop16688PayUrl } from "../../lib/shop16688";
 
 export const prerender = false;
 
-expireOpenOrders();
-
 const { orderNo } = Astro.params;
-const order = orderNo ? getOrderByNo(orderNo) : undefined;
-if (!order) {
-  return Astro.rewrite("/404");
+const existing = orderNo ? getOrderByNo(orderNo) : undefined;
+if (!existing || !ownsOrder(existing, getSessionUser(Astro.cookies))) {
+  return Astro.redirect("/orders");
 }
+expireOpenOrders();
+const order = getOrderByNo(existing.order_no)!;
 
 const product = getProductById(order.product_id);
 const fulfillType = product?.fulfill_type || "card";
@@ -24,19 +28,25 @@ const guide = getFulfillGuide(product);
 const isAlipay16688 = order.payment_channel === "alipay_16688";
 const shop16688PayUrl = isAlipay16688 ? resolveShop16688PayUrl(product) : "";
 const usdt = getUsdtConfig();
+const paymentConfigChanged = !isAlipay16688 && Boolean(order.payment_config && order.payment_config !== paymentConfigKey(usdt));
 const payLabel = paymentStatusLabel(order.payment_status);
 const isOpen =
-  order.payment_status === "pending" || order.payment_status === "confirming";
+  !paymentConfigChanged && (order.payment_status === "pending" || order.payment_status === "confirming");
 const liveSnap = isOpen && product ? await getFreshDaituStock(5_000) : null;
 const liveStockCount =
   liveSnap && product ? getStockCount(liveSnap.stockByCode, product.daitu_code) : null;
 const liveInStock =
   liveSnap && product ? isInStock(liveSnap.stockByCode, product.daitu_code) : true;
-const allowSimulate = env("ALLOW_PAYMENT_SIMULATE") === "1";
-const sessionUser = getSessionUser(Astro.cookies);
-const isOwnerSession =
-  Boolean(sessionUser) &&
-  sessionUser!.email.trim().toLowerCase() === order.email.trim().toLowerCase();
+const allowSimulate = devToolsEnabled();
+const canShowUsdtPayment = !isAlipay16688 && isOpen && (usdt.chain === "xlayer"
+  ? /^0x[0-9a-f]{40}$/i.test(usdt.address)
+  : Boolean(tronAddress(usdt.address)));
+const roundedAmount = order.amount_usdt.toFixed(2);
+const usdtAmount = Number(roundedAmount) === order.amount_usdt ? roundedAmount : String(order.amount_usdt);
+const paymentQr = canShowUsdtPayment
+  ? await QRCode.toDataURL(usdt.address, { errorCorrectionLevel: "M", scale: 8 }).catch(() => null)
+  : null;
+
 ---
 
 <PageLayout title={`付款 ${order.order_no} · Magfield`}>
@@ -48,19 +58,21 @@ const isOwnerSession =
     data-payment-status={order.payment_status}
     data-fulfill-type={fulfillType}
     data-email={order.email}
+    data-stock-simulated={isDaituDryRun() ? "1" : undefined}
   >
+    {paymentConfigChanged && order.payment_status !== "paid" && (
+      <p class="expired-banner">收款配置已更新。请重新下单，已付款请联系客服核对。</p>
+    )}
     <div class="pay-head">
       <div>
         <h1>{isAlipay16688 ? "支付宝 / 微信付款" : "USDT 付款"}</h1>
         <p class="lead">
           {isAlipay16688 ? (
             <>
-              <strong>两步秒领：</strong>先点击下方按钮跳转收银台完成支付宝 / 微信付款并获取自动发放的<strong>提货码（MF- 开头）</strong>，再回到本页粘贴提货码，系统立即自动发放正式卡密 / 成品账号。
+              <strong>两步秒领：</strong>先点击下方按钮跳转收银台完成支付宝 / 微信付款并获取自动发放的<strong>提货码（MF- 开头）</strong>，再回到本页粘贴提货码，系统按套餐说明发货。
             </>
           ) : (
-            <>
-              请向下方地址转入<strong>精确应付金额</strong>（系统按金额自动匹配订单）。无需备注订单号，链上确认后自动发货。
-            </>
+            <>转账后，系统会在链上确认到账并更新订单。</>
           )}
         </p>
       </div>
@@ -78,11 +90,11 @@ const isOwnerSession =
     {
       order.payment_status === "expired" ? (
         <p class="expired-banner" id="expired-banner">
-          支付窗口（5 分钟）已过期。若已完成转账或扫码付款，请联系客服 support@magfieldai.top 并提供交易号，或返回重新下单。
+          订单已过期。已付款请保留交易号并联系客服。
         </p>
       ) : (
         <p class="expired-banner" id="expired-banner" hidden>
-          支付窗口（5 分钟）已过期，请勿继续付款；请返回重新下单。
+          订单已过期，请重新下单。
         </p>
       )
     }
@@ -93,8 +105,43 @@ const isOwnerSession =
       data-testid="stock-out-banner"
       hidden={!isOpen || liveInStock}
     >
-      ⚠️ 付款前实时库存检测：该套餐上游刚刚售罄（当前库存 0），已自动拦截付款以防扣款无货，请返回选择其他有货规格。
+      {liveStockCount === null ? "库存暂未确认，请稍后刷新再付款。" : "该套餐已售罄，请勿付款。"}
     </p>
+
+    {canShowUsdtPayment && (
+      <section class="usdt-payment" data-testid="usdt-payment" hidden={!liveInStock} aria-label="USDT 收款信息">
+        <div class="usdt-notice">
+          <strong>金额必须完全一致</strong>
+          <p>请在 <strong>{usdt.networkDisplay}</strong> 网络转入正好 <strong data-testid="pay-usdt-exact">{usdtAmount} USDT</strong>，包括小数位。若平台从转账金额里扣手续费，请核对实际到账金额。</p>
+        </div>
+        <div class="usdt-receive">
+          {paymentQr && (
+            <figure class="usdt-qr">
+              <img src={paymentQr} width="168" height="168" alt="USDT 收款地址二维码" data-testid="pay-qr" />
+              <figcaption>扫码获取收款地址，金额需手动填写</figcaption>
+            </figure>
+          )}
+          <div class="usdt-details">
+            <div class="usdt-label">收款网络</div>
+            <strong>{usdt.networkDisplay}</strong>
+            <div class="usdt-label">应付金额</div>
+            <div class="usdt-value">
+              <strong class="usdt-amount tabular" data-testid="pay-usdt">{usdtAmount} <span>USDT</span></strong>
+              <button type="button" class="inline-copy-btn" data-copy={usdtAmount} data-testid="copy-amount">复制金额</button>
+            </div>
+            <div class="usdt-label">收款地址</div>
+            <div class="usdt-value">
+              <code class="break" data-testid="pay-address">{usdt.address}</code>
+              <button type="button" class="inline-copy-btn" data-copy={usdt.address} data-testid="copy-address">复制地址</button>
+            </div>
+            <p id="copy-toast" class="toast" role="status" hidden data-testid="copy-toast">已复制</p>
+          </div>
+        </div>
+      </section>
+    )}
+    {!isAlipay16688 && isOpen && !canShowUsdtPayment && (
+      <p class="expired-banner">USDT 收款暂不可用，请联系客服。</p>
+    )}
 
     <!-- Primary Alipay / WeChat 2-Step Checkout Card (Step 1: Pay -> Get MF- Voucher; Step 2: Paste & Redeem) -->
     {
@@ -230,7 +277,7 @@ const isOwnerSession =
         <div class="cred-row">
           <span>记录归档</span>
           <strong data-testid="cred-password">
-            {isOwnerSession ? "已归档至您的邮箱轻账户" : "可通过顶部「历史订单」使用邮箱验证码随时找回"}
+            已归档到历史订单
           </strong>
         </div>
         <div class="cred-secret">
@@ -245,7 +292,7 @@ const isOwnerSession =
     </div>
 
     <!-- Prominent Always-Expanded Usage & Activation Guide -->
-    <div class="guide-card" data-testid="deliver-guide">
+    <div class="guide-card" data-testid="deliver-guide" hidden>
       <div class="guide-card-head">
         <div>
           <span class="guide-badge" id="guide-stage-badge">
@@ -295,39 +342,10 @@ const isOwnerSession =
           </>
         ) : (
           <>
-            <div class="row value-row">
-              <span>应付金额</span>
-              <div class="value-actions">
-                <strong class="tabular" data-testid="pay-usdt">{order.amount_usdt} USDT</strong>
-                <button
-                  type="button"
-                  class="inline-copy-btn"
-                  data-copy={String(order.amount_usdt)}
-                  data-testid="copy-amount"
-                >
-                  复制金额
-                </button>
-              </div>
-            </div>
             <div class="row"><span>参考人民币</span><strong class="tabular">¥{order.amount_cny}</strong></div>
-            <div class="row"><span>收款网络</span><strong>{usdt.networkDisplay}</strong></div>
-            {usdt.chain === "xlayer" ? (
+            {usdt.chain === "xlayer" && !paymentConfigChanged ? (
               <div class="row"><span>USDT 合约</span><code class="break">{usdt.contract}</code></div>
             ) : null}
-            <div class="row value-row">
-              <span>收款地址</span>
-              <div class="value-actions">
-                <code class="break" data-testid="pay-address">{usdt.address}</code>
-                <button
-                  type="button"
-                  class="inline-copy-btn"
-                  data-copy={usdt.address}
-                  data-testid="copy-address"
-                >
-                  复制地址
-                </button>
-              </div>
-            </div>
           </>
         )
       }
@@ -354,8 +372,12 @@ const isOwnerSession =
               id="pay-live-stock"
               data-testid="pay-live-stock"
             >
-              {!liveInStock || liveStockCount === 0
-                ? "已售罄（0 件）· 请勿付款"
+              {isDaituDryRun()
+                ? "模拟库存"
+                : liveStockCount === null
+                ? "库存待确认"
+                : liveStockCount === 0
+                ? "已售罄"
                 : typeof liveStockCount === "number"
                   ? liveStockCount <= 5
                     ? `库存紧张 · 仅剩 ${liveStockCount} 件`
@@ -369,7 +391,7 @@ const isOwnerSession =
         <span>支付状态</span>
         <div class="value-actions">
           <strong data-testid="pay-status">{payLabel}</strong>
-          {isOpen ? (
+          {order.payment_status !== "failed" ? (
             <button type="button" class="inline-refresh-btn" data-testid="manual-refresh">
               ↻ 刷新状态
             </button>
@@ -379,17 +401,6 @@ const isOwnerSession =
       <div class="row"><span>发货状态</span><strong data-testid="fulfill-status">—</strong></div>
     </div>
 
-    {
-      !isAlipay16688 && isOpen ? (
-        <div class="hint">
-          请务必通过 <strong>{usdt.networkDisplay}</strong> 转入与页面显示的
-          <code data-testid="pay-usdt-exact">{order.amount_usdt}</code> USDT
-          完全一致的金额（含小数），切勿选错网络，否则无法链上自动匹配。
-        </div>
-      ) : null
-    }
-
-    <p id="copy-toast" class="toast" hidden data-testid="copy-toast">已复制</p>
     <p id="pay-poll-msg" class="poll-msg" data-testid="pay-poll-msg" hidden></p>
 
     {
@@ -447,17 +458,7 @@ const isOwnerSession =
   const copySecretBtn = document.getElementById("copy-secret-btn") as HTMLButtonElement | null;
   const orderNo = root?.dataset.orderNo || "";
   const fulfillType = root?.dataset.fulfillType || "card";
-  const storageKey = `mf_qp_${orderNo}`;
-
   let deliveredSecretText = "";
-
-  function getQueryPassword() {
-    try {
-      return sessionStorage.getItem(storageKey) || "";
-    } catch {
-      return "";
-    }
-  }
 
   function fulfillLabel(s: string) {
     if (s === "done") return "已发货";
@@ -487,21 +488,24 @@ const isOwnerSession =
     }
   }
 
+  const usdtPayment = root?.querySelector<HTMLElement>("[data-testid=usdt-payment]");
   const stockOutBanner = document.getElementById("stock-out-banner");
   const expiredBanner = document.getElementById("expired-banner");
   const liveStockEl = document.getElementById("pay-live-stock");
   const alipayLink = document.querySelector<HTMLAnchorElement>("[data-testid=alipay-16688-link]");
   const alipayStockMsg = document.getElementById("alipay-stock-msg");
 
-  let orderBlockedReason = stockOutBanner && !stockOutBanner.hidden ? "oos" : "";
+  let orderBlockedReason = "";
   // SSR just checked live stock on page load; keep refreshing in background every 10s while open
-  let lastStockCheckedAt = Date.now();
+  let lastStockCheckedAt = stockOutBanner?.hidden ? Date.now() : 0;
   let stockTimer: ReturnType<typeof setInterval> | undefined;
 
   function applyStockDisplay(inStock: boolean, stockCount: number | null) {
-    if (!liveStockEl) return;
+    if (!liveStockEl || root?.dataset.stockSimulated === "1") return;
     liveStockEl.classList.remove("is-oos", "is-low");
-    if (!inStock || stockCount === 0) {
+    if (stockCount === null) {
+      liveStockEl.textContent = "库存待确认";
+    } else if (!inStock || stockCount === 0) {
       liveStockEl.classList.add("is-oos");
       liveStockEl.textContent = "已售罄（0 件）· 请勿付款";
     } else if (typeof stockCount === "number") {
@@ -516,8 +520,12 @@ const isOwnerSession =
 
   function blockPaymentUI(reason: "oos" | "expired") {
     orderBlockedReason = reason;
+    if (usdtPayment) usdtPayment.hidden = true;
     if (stockTimer) clearInterval(stockTimer);
-    if (reason === "oos" && stockOutBanner) stockOutBanner.hidden = false;
+    if (reason === "oos" && stockOutBanner) {
+      stockOutBanner.textContent = "该套餐已售罄，请勿付款。";
+      stockOutBanner.hidden = false;
+    }
     if (reason === "expired" && expiredBanner) expiredBanner.hidden = false;
     if (alipayLink) {
       alipayLink.classList.add("is-disabled");
@@ -530,19 +538,28 @@ const isOwnerSession =
   }
 
   async function verifyStockBeforePay(): Promise<{ ok: boolean; reason?: string }> {
-    if (!orderNo) return { ok: true };
+    if (!orderNo) return { ok: false, reason: "订单无效" };
     try {
       const res = await fetch(
         `/api/orders/stock-check?orderNo=${encodeURIComponent(orderNo)}`,
         { cache: "no-store" },
       );
-      if (!res.ok) return { ok: true };
+      if (!res.ok) return { ok: false, reason: "暂时无法确认库存，请稍后重试。" };
       const data = await res.json();
       lastStockCheckedAt = Date.now();
       applyStockDisplay(Boolean(data.inStock), data.stockCount ?? null);
+      if (stockOutBanner && data.inStock) stockOutBanner.hidden = true;
       if (data.expired) {
         blockPaymentUI("expired");
         return { ok: false, reason: "支付窗口（5 分钟）已过期，请返回重新下单。" };
+      }
+      if (data.stockCount === null) {
+        if (usdtPayment) usdtPayment.hidden = true;
+        if (stockOutBanner) {
+          stockOutBanner.textContent = "库存暂未确认，请稍后刷新再付款。";
+          stockOutBanner.hidden = false;
+        }
+        return { ok: false, reason: "库存待确认，请稍后重试。" };
       }
       if (!data.inStock || data.stockCount === 0) {
         blockPaymentUI("oos");
@@ -551,9 +568,10 @@ const isOwnerSession =
           reason: "该套餐上游刚刚售罄，已自动拦截付款以防扣款无货，请返回选择其他规格。",
         };
       }
+      if (usdtPayment && !orderBlockedReason && !paymentSettled && phase === "pay") usdtPayment.hidden = false;
       return { ok: true };
     } catch {
-      return { ok: true };
+      return { ok: false, reason: "暂时无法确认库存，请稍后重试。" };
     }
   }
 
@@ -591,6 +609,7 @@ const isOwnerSession =
     const check = await verifyStockBeforePay();
     alipayLink.classList.remove("is-busy");
     if (!check.ok) {
+      if (!orderBlockedReason) alipayLink.textContent = origText;
       if (alipayStockMsg) {
         alipayStockMsg.textContent = check.reason || "当前无法付款";
         alipayStockMsg.hidden = false;
@@ -601,7 +620,12 @@ const isOwnerSession =
     alipayLink.textContent = origText;
     const opened = window.open(payUrl, "_blank", "noopener,noreferrer");
     if (!opened && alipayStockMsg) {
-      alipayStockMsg.innerHTML = `库存充足！请再次点击上方按钮，或 <a href="${payUrl}" target="_blank" rel="noopener noreferrer">点此直接打开收银台 ↗</a>`;
+      const directLink = document.createElement("a");
+      directLink.href = payUrl;
+      directLink.target = "_blank";
+      directLink.rel = "noopener noreferrer";
+      directLink.textContent = "打开收银台";
+      alipayStockMsg.replaceChildren(directLink);
       alipayStockMsg.hidden = false;
     }
   });
@@ -620,9 +644,12 @@ const isOwnerSession =
     void copyText(deliveredSecretText, "已复制发货内容");
   });
 
+  let phase: "pay" | "fulfill" | "done" = "pay";
+  let paymentSettled = root?.dataset.paymentStatus === "paid";
   const expiresAt = root?.dataset.expiresAt;
   if (countdown && expiresAt) {
     const tick = () => {
+      if (paymentSettled) { countdown.setAttribute("hidden", ""); return; }
       const end = Date.parse(expiresAt.includes("T") ? expiresAt : expiresAt.replace(" ", "T") + "Z");
       const left = end - Date.now();
       if (!Number.isFinite(end) || left <= 0) {
@@ -639,15 +666,15 @@ const isOwnerSession =
   }
 
   let pollCount = 0;
-  const MAX_AUTO_POLLS = 6;
+  let polling = false;
   let pollTimer: ReturnType<typeof setInterval> | undefined;
-  let phase: "pay" | "fulfill" | "done" = "pay";
 
   function showDeliver(data: {
     deliverSecret?: string | null;
     email?: string;
   }) {
     if (!deliverPanel) return;
+    if (usdtPayment) usdtPayment.hidden = true;
     deliverPanel.hidden = false;
     deliveredSecretText = data.deliverSecret || "";
     const lead = document.querySelector("[data-testid=deliver-lead]");
@@ -673,7 +700,8 @@ const isOwnerSession =
 
     // Update guide badge & hide unpaid sections once delivered
     const guideBadge = document.getElementById("guide-stage-badge");
-    if (guideBadge) guideBadge.textContent = "立即按以下 3 步激活";
+    if (guideBadge) guideBadge.textContent = "使用说明";
+    document.querySelector<HTMLElement>("[data-testid=deliver-guide]")?.removeAttribute("hidden");
     document.querySelector<HTMLElement>("[data-testid=alipay-cta-box]")?.setAttribute("hidden", "");
     document.querySelector<HTMLElement>("[data-testid=alipay-expired-redeem]")?.setAttribute("hidden", "");
     document.querySelector<HTMLElement>("[data-testid=retry-fulfill-card]")?.setAttribute("hidden", "");
@@ -693,29 +721,43 @@ const isOwnerSession =
   }
 
   async function refreshPayment(force = false) {
-    if (!orderNo) return;
-    if (!force && pollCount >= MAX_AUTO_POLLS && phase !== "fulfill") {
+    if (!orderNo || polling || (!force && document.visibilityState !== "visible")) return;
+    if (phase === "fulfill" && pollCount >= 36 && !force) {
       if (pollMsg) {
         pollMsg.hidden = false;
-        pollMsg.textContent = "自动检测已暂停，付款完成后可点击支付状态旁的「刷新状态」。";
+        pollMsg.textContent = "已付款，发货尚未完成。可稍后在历史订单查看。";
       }
       if (pollTimer) clearInterval(pollTimer);
       return;
     }
-    if (!force) pollCount += 1;
-    const queryPassword = getQueryPassword();
+    polling = true;
+    if (phase === "fulfill") pollCount += 1;
     try {
       const res = await fetch("/api/orders/check-payment", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ orderNo, queryPassword: queryPassword || undefined }),
+        body: JSON.stringify({ orderNo }),
       });
       const data = await res.json();
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (force && pollMsg) { pollMsg.hidden = false; pollMsg.textContent = data.error || "暂时无法更新状态"; }
+        return;
+      }
       if (statusEl) statusEl.textContent = data.paymentStatusLabel || data.paymentStatus;
       if (fulfillEl) fulfillEl.textContent = fulfillLabel(data.fulfillStatus);
 
+      if (data.paymentStatus === "manual_review" || data.paymentStatus === "expired") {
+        phase = "done";
+        if (usdtPayment) usdtPayment.hidden = true;
+        if (pollMsg) {
+          pollMsg.hidden = false;
+          pollMsg.textContent = data.paymentStatus === "manual_review" ? "付款需人工核对，请联系客服。" : "订单已过期。若已付款，可凭交易号联系核对。";
+        }
+        if (pollTimer) clearInterval(pollTimer);
+      }
       if (data.paymentStatus === "paid") {
+        paymentSettled = true;
+        if (usdtPayment) usdtPayment.hidden = true;
         phase = data.fulfillStatus === "done" ? "done" : "fulfill";
         if (pollMsg) {
           pollMsg.hidden = false;
@@ -724,8 +766,7 @@ const isOwnerSession =
             showDeliver(data);
             if (pollTimer) clearInterval(pollTimer);
           } else if (data.fulfillStatus === "done" && !data.deliverSecret) {
-            pollMsg.textContent =
-              "支付与发货已完成。请前往顶部「历史订单」使用下单邮箱验证查看发货内容。";
+            pollMsg.textContent = "发货已完成，可在历史订单查看。";
             if (pollTimer) clearInterval(pollTimer);
           } else if (data.fulfillStatus === "error") {
             pollMsg.textContent = data.fulfillError || "发货异常，可点击下方按钮重新提取，或联系客服。";
@@ -733,12 +774,13 @@ const isOwnerSession =
             if (pollTimer) clearInterval(pollTimer);
           } else {
             pollMsg.textContent = "支付成功，正在提取发货内容…";
-            pollCount = Math.min(pollCount, 2);
           }
         }
       }
     } catch {
-      /* ignore transient */
+      if (force && pollMsg) { pollMsg.hidden = false; pollMsg.textContent = "暂时无法更新状态，请重试。"; }
+    } finally {
+      polling = false;
     }
   }
 
@@ -748,7 +790,7 @@ const isOwnerSession =
     root?.dataset.paymentStatus === "paid";
   if (open) {
     refreshPayment(true);
-    pollTimer = setInterval(() => refreshPayment(false), 2500);
+    pollTimer = setInterval(() => refreshPayment(false), 5000);
   }
 
   document.querySelector("[data-testid=manual-refresh]")?.addEventListener("click", () => {
@@ -782,7 +824,7 @@ const isOwnerSession =
       if (data.fulfillStatus === "done" && data.deliverSecret) {
         if (pollMsg) {
           pollMsg.hidden = false;
-          pollMsg.textContent = "发货完成！正式内容已显示在下方，并已同步发送至您的邮箱。";
+          pollMsg.textContent = "已发货，详情见下方。";
         }
         showDeliver(data);
       } else if (data.fulfillStatus === "done" && !data.deliverSecret) {
@@ -908,7 +950,9 @@ const isOwnerSession =
         return;
       }
       if (statusEl) statusEl.textContent = data.paymentStatusLabel || data.paymentStatus;
-      if (data.paymentStatus === "paid") {
+      if (data.paymentStatus === "paid" || data.paymentStatus === "manual_review") {
+        if (usdtPayment) usdtPayment.hidden = true;
+        paymentSettled = data.paymentStatus === "paid";
         pollCount = 0;
         phase = "fulfill";
         refreshPayment(true);
@@ -1350,6 +1394,8 @@ const isOwnerSession =
   }
 
   /* Prominent Standalone Usage Guide Card */
+  .guide-card[hidden] { display: none; }
+
   .guide-card {
     margin-top: 1.15rem;
     padding: 1.3rem 1.4rem;
@@ -1449,14 +1495,82 @@ const isOwnerSession =
     display: block;
   }
 
-  .hint {
-    margin-top: 0.85rem;
-    padding: 0.95rem 1.1rem;
-    border-radius: 0.9rem;
-    border: 1px solid var(--magnetic-ring);
-    background: var(--magnetic-soft);
-    font-size: 0.88rem;
+  .usdt-payment {
+    margin-top: 1rem;
+    padding: clamp(0.9rem, 3vw, 1.35rem);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: var(--surface);
+  }
+
+  .usdt-notice {
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--amber-border);
+    border-left: 4px solid #d97706;
+    border-radius: 0.65rem;
+    background: var(--amber-bg);
+    color: var(--amber-text);
     line-height: 1.55;
+  }
+
+  .usdt-notice p {
+    margin: 0.25rem 0 0;
+    font-size: 0.9rem;
+  }
+
+  .usdt-receive {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 1.25rem;
+    margin-top: 1rem;
+  }
+
+  .usdt-qr {
+    flex: 0 1 190px;
+    margin: 0 auto;
+    text-align: center;
+  }
+
+  .usdt-qr img {
+    display: block;
+    width: min(168px, 100%);
+    height: auto;
+    margin: 0 auto;
+  }
+
+  .usdt-qr figcaption,
+  .usdt-label {
+    font-size: 0.8rem;
+    color: var(--muted-foreground);
+  }
+
+  .usdt-details {
+    flex: 1 1 260px;
+    min-width: 0;
+  }
+
+  .usdt-label:not(:first-child) {
+    margin-top: 0.8rem;
+  }
+
+  .usdt-value {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.55rem;
+  }
+
+  .usdt-value code {
+    overflow-wrap: anywhere;
+  }
+
+  .usdt-amount {
+    font-size: 1.65rem;
+  }
+
+  .usdt-amount span {
+    font-size: 0.85rem;
   }
 
   .toast {

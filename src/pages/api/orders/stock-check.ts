@@ -1,10 +1,13 @@
+import { getSessionUser } from "../../../lib/auth";
 import type { APIRoute } from "astro";
 import { getFreshDaituStock, getStockCount, isInStock } from "../../../lib/daitu-stock";
 import { expireOpenOrders, getOrderByNo, getProductById } from "../../../lib/db";
 
+import { canAccessOrder, orderNotFound } from "../../../lib/order-access";
+
 export const prerender = false;
 
-export const GET: APIRoute = async ({ url }) => {
+export const GET: APIRoute = async ({ url, cookies }) => {
   const orderNo = (url.searchParams.get("orderNo") || "").trim();
   if (!orderNo) {
     return new Response(JSON.stringify({ error: "缺少订单号" }), {
@@ -13,14 +16,10 @@ export const GET: APIRoute = async ({ url }) => {
     });
   }
 
+  const existing = getOrderByNo(orderNo);
+  if (!existing || !canAccessOrder(existing, getSessionUser(cookies))) return orderNotFound();
   expireOpenOrders();
-  const order = getOrderByNo(orderNo);
-  if (!order) {
-    return new Response(JSON.stringify({ error: "订单不存在" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
+  const order = getOrderByNo(orderNo)!;
 
   const product = getProductById(order.product_id);
   if (!product) {

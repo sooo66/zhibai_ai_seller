@@ -1,9 +1,13 @@
+import { getUsdtConfig } from "../../../lib/payment";
+import { tronAddress } from "../../../lib/tron";
+import { validateOrderSecretKey } from "../../../lib/order-secret";
+import { takeAttempt, clientKey } from "../../../lib/rate-limit";
 import type { APIRoute } from "astro";
 import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
 import { getFreshDaituStock, getStockCount, isInStock } from "../../../lib/daitu-stock";
 import { createOrder, getProductById } from "../../../lib/db";
-import { resolveShop16688PayUrl } from "../../../lib/shop16688";
+import { isAlipay16688Enabled, resolveShop16688PayUrl } from "../../../lib/shop16688";
 
 export const prerender = false;
 
@@ -12,7 +16,7 @@ const schema = z.object({
   paymentChannel: z.enum(["usdt_trc20", "alipay_16688"]).optional().default("usdt_trc20"),
 });
 
-export const POST: APIRoute = async ({ request, cookies }) => {
+export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
   try {
     const user = getSessionUser(cookies);
     if (!user) {
@@ -25,6 +29,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       );
     }
 
+    if (!takeAttempt(clientKey(clientAddress, "new-orders"), 24, 60_000)
+        || !takeAttempt(clientKey(String(user.id), "user-orders"), 8, 60_000)) {
+      return Response.json({ error: "下单过于频繁，请稍后再试" }, { status: 429 });
+    }
     const body = schema.parse(await request.json());
     const product = getProductById(body.productId);
     if (!product || !product.visible) {
@@ -33,8 +41,22 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         headers: { "Content-Type": "application/json" },
       });
     }
+    const shop16688PayUrl = body.paymentChannel === "alipay_16688" && isAlipay16688Enabled()
+      ? resolveShop16688PayUrl(product) : "";
+    if (body.paymentChannel === "alipay_16688" && !shop16688PayUrl) {
+      return Response.json({ error: "该套餐暂不支持支付宝或微信付款" }, { status: 409 });
+    }
+    if (body.paymentChannel === "usdt_trc20") {
+      const config = getUsdtConfig();
+      const validAddress = (value: string) => config.chain === "xlayer" ? /^0x[0-9a-f]{40}$/i.test(value) : Boolean(tronAddress(value));
+      if (!validAddress(config.address) || !validAddress(config.contract)) {
+        return Response.json({ error: "USDT 收款暂不可用" }, { status: 503 });
+      }
+    }
+    validateOrderSecretKey();
     const syncSnap = await getFreshDaituStock();
     const liveStock = getStockCount(syncSnap.stockByCode, product.daitu_code);
+    if (liveStock === null) return Response.json({ error: "暂时无法确认库存，请稍后再试" }, { status: 503 });
     if (!isInStock(syncSnap.stockByCode, product.daitu_code) || (liveStock !== null && liveStock <= 0)) {
       return new Response(
         JSON.stringify({ error: "该套餐实时库存已售罄，请刷新页面选择其他规格" }),
@@ -47,8 +69,6 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       userId: user.id,
       paymentChannel: body.paymentChannel,
     });
-    const shop16688PayUrl =
-      body.paymentChannel === "alipay_16688" ? resolveShop16688PayUrl(product) : "";
 
     return new Response(
       JSON.stringify({
@@ -63,7 +83,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "下单失败";
+    const message = err instanceof z.ZodError ? "请检查套餐和付款方式" : "暂时无法创建订单，请稍后重试";
     return new Response(JSON.stringify({ error: message }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
