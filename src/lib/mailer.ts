@@ -145,7 +145,7 @@ export async function sendOrderFulfilledEmail(input: {
   `.trim();
 
   try {
-    await fetch("https://api.resend.com/emails", {
+    const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -160,7 +160,17 @@ export async function sendOrderFulfilledEmail(input: {
       }),
       signal: AbortSignal.timeout(10_000),
     });
-  } catch {
-    // Non-fatal backup email error
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      console.error(
+        `[Resend] sendOrderFulfilledEmail failed order=${input.orderNo} status=${res.status}:`,
+        detail.slice(0, 300),
+      );
+    }
+  } catch (err) {
+    console.error(
+      `[Resend] sendOrderFulfilledEmail error order=${input.orderNo}:`,
+      err instanceof Error ? err.message : err,
+    );
   }
 }

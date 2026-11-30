@@ -10,6 +10,7 @@ import {
   type Order,
 } from "./db";
 import { confirmPaymentAndFulfill } from "./payment-confirm";
+import { confirmPaidAndFulfill, hasValidDeliverSecret } from "./fulfill";
 import { getUsdtConfig } from "./payment";
 import {
   isShop16688ApiConfigured,
@@ -164,7 +165,21 @@ export async function checkOrderPayment(orderNo: string) {
   let order = getOrderByNo(orderNo);
   if (!order) throw new Error("订单不存在");
 
-  if (order.payment_status === "paid" || order.payment_status === "expired") {
+  if (order.payment_status === "paid") {
+    if (
+      (order.fulfill_status !== "done" || !hasValidDeliverSecret(order.deliver_secret)) &&
+      order.daitu_trade_no
+    ) {
+      try {
+        const refreshed = await confirmPaidAndFulfill(order.order_no);
+        if (refreshed) return refreshed;
+      } catch {
+        // leave current status
+      }
+    }
+    return getOrderByNo(orderNo)!;
+  }
+  if (order.payment_status === "expired") {
     return order;
   }
 

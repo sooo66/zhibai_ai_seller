@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
 import { getOrderByNo } from "../../../lib/db";
-import { confirmPaidAndFulfill } from "../../../lib/fulfill";
+import { confirmPaidAndFulfill, hasValidDeliverSecret } from "../../../lib/fulfill";
 import { paymentStatusLabel } from "../../../lib/payment";
 import { orderPublicView } from "../../../lib/payment-confirm";
 import { allowAttempt, clientKey, recordFail } from "../../../lib/rate-limit";
@@ -57,7 +57,7 @@ export const POST: APIRoute = async ({ request, cookies }) => {
       });
     }
 
-    if (existing.fulfill_status === "done" && existing.deliver_secret) {
+    if (existing.fulfill_status === "done" && hasValidDeliverSecret(existing.deliver_secret)) {
       return new Response(
         JSON.stringify({
           ...orderPublicView(existing, {

@@ -6,7 +6,7 @@ import {
   setPaymentStatus,
   type Order,
 } from "./db";
-import { confirmPaidAndFulfill } from "./fulfill";
+import { confirmPaidAndFulfill, hasValidDeliverSecret } from "./fulfill";
 import { verifyQueryPassword } from "./query-password";
 
 /**
@@ -27,7 +27,7 @@ export async function confirmPaymentAndFulfill(input: {
   if (!order) throw new Error("订单不存在");
 
   if (order.payment_status === "paid") {
-    if (order.fulfill_status === "done" && order.deliver_secret) {
+    if (order.fulfill_status === "done" && hasValidDeliverSecret(order.deliver_secret)) {
       return order;
     }
     return confirmPaidAndFulfill(order.order_no);
