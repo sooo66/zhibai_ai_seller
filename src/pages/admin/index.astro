@@ -3,6 +3,9 @@ import PageLayout from "../../layouts/PageLayout.astro";
 import { isAdminAuthed } from "../../lib/admin-auth";
 import { listAllProducts, listOrders, listVoucherStatsBySlug } from "../../lib/db";
 import { daituConnect, isDaituDryRun } from "../../lib/daitu";
+import { evaluateProductAvailability, getDaituSyncSnapshot } from "../../lib/daitu-stock";
+import { getStorefrontCopy } from "../../lib/product-families";
+import { storefrontCopyFields } from "../../lib/storefront-copy";
 import { listEnabledPaymentProviders, listPaymentProviders } from "../../lib/payments";
 
 export const prerender = false;
@@ -12,6 +15,7 @@ if (!isAdminAuthed(Astro.cookies)) {
 }
 
 const products = listAllProducts();
+const copySnapshot = getDaituSyncSnapshot();
 const orders = listOrders(80);
 const voucherStats = listVoucherStatsBySlug();
 const dryRun = isDaituDryRun();
@@ -29,7 +33,23 @@ try {
   balance = null;
 }
 
+const daituSnapshot = await copySnapshot;
+const { descriptionByCode } = daituSnapshot;
+const copyById = Object.fromEntries(products.map(product => [
+  product.id, { name: product.name, copy: getStorefrontCopy(product, descriptionByCode[product.daitu_code]) },
+]));
+const upstreamById = Object.fromEntries(products.map(product => {
+  const status = evaluateProductAvailability(daituSnapshot, product);
+  const item = daituSnapshot.itemByCode?.[product.daitu_code];
+  return [product.id, {
+    stockCount: status.stockCount,
+    upstreamCost: status.upstreamCost,
+    blockedReason: status.blockedReason,
+    upstreamName: item?.name ?? "",
+  }];
+}));
 const productsJson = JSON.stringify(products);
+const upstreamJson = JSON.stringify(upstreamById);
 const ordersJson = JSON.stringify(orders.map(({ deliver_secret, query_password_hash, ...order }) => order));
 const voucherStatsJson = JSON.stringify(voucherStats);
 const exceptionCount = orders.filter(
@@ -85,6 +105,24 @@ const exceptionCount = orders.filter(
       </table>
     </div>
 
+    <dialog id="product-copy-dialog" class="product-copy-dialog" aria-labelledby="product-copy-title" data-products={JSON.stringify(copyById)}>
+      <form id="product-copy-form">
+        <h2 id="product-copy-title">编辑商品文案</h2>
+        <p class="meta">保存后，顾客重新打开或刷新首页即可看到更新。</p>
+        {storefrontCopyFields.map(({ key, label, limit, rows }) => (
+          <label>
+            {label}
+            <textarea name={key} maxlength={limit} rows={rows}></textarea>
+          </label>
+        ))}
+        <p id="product-copy-error" role="alert" hidden></p>
+        <div class="product-copy-actions">
+          <button type="button" class="btn btn-ghost" id="cancel-product-copy">取消</button>
+          <button class="btn btn-primary" type="submit">保存文案</button>
+        </div>
+      </form>
+    </dialog>
+
     <div id="voucher-modal" class="voucher-box" hidden>
       <div class="voucher-box-head">
         <strong id="voucher-box-title">提货码批次</strong>
@@ -114,10 +152,11 @@ const exceptionCount = orders.filter(
   </section>
 </PageLayout>
 
-<script define:vars={{ productsJson, ordersJson, voucherStatsJson }}>
+<script define:vars={{ productsJson, ordersJson, voucherStatsJson, upstreamJson }}>
   const products = JSON.parse(productsJson);
   const orders = JSON.parse(ordersJson);
   const voucherStats = JSON.parse(voucherStatsJson);
+  const upstreamById = JSON.parse(upstreamJson);
   const msg = document.getElementById("admin-msg");
   const productsBody = document.getElementById("products-body");
   const ordersBody = document.getElementById("orders-body");
@@ -144,12 +183,22 @@ const exceptionCount = orders.filter(
   function renderProducts() {
     if (!productsBody) return;
     productsBody.innerHTML = products
-      .map(
-        (p) => `
+      .map((p) => {
+        const up = upstreamById[p.id];
+        const upMeta = !up || up.stockCount === null
+          ? "货源未同步"
+          : up.blockedReason
+            ? `⚠ ${up.blockedReason}`
+            : up.stockCount === 0
+              ? "货源无货/编码已下架"
+              : `货源余 ${up.stockCount}${up.upstreamCost ? ` · 进价 ¥${up.upstreamCost}` : ""}`;
+        const upWarn = Boolean(up && (up.blockedReason || up.stockCount === 0));
+        return `
       <tr data-id="${p.id}">
         <td>
           <strong>${esc(p.name)}</strong>
           <div class="sub-code"><code>${esc(p.daitu_code)}</code></div>
+          <div class="sub-code ${upWarn ? "sub-code-warn" : ""}">${esc(upMeta)}</div>
         </td>
         <td class="tabular">¥${p.cost_cny || 0}</td>
         <td>
@@ -166,6 +215,7 @@ const exceptionCount = orders.filter(
         </td>
         <td>${p.visible ? "是" : "否"}</td>
         <td class="ops">
+          <button type="button" class="toggle-btn" data-edit-copy="${p.id}">编辑文案</button>
           <button type="button" class="gen-voucher-btn" data-slug="${esc(p.slug)}" data-name="${esc(p.name)}">
             生成30码
           </button>
@@ -173,8 +223,8 @@ const exceptionCount = orders.filter(
             ${p.visible ? "隐藏" : "上架"}
           </button>
         </td>
-      </tr>`,
-      )
+      </tr>`;
+      })
       .join("");
   }
 
@@ -287,7 +337,7 @@ const exceptionCount = orders.filter(
       return;
     }
 
-    if (!t.classList.contains("toggle-btn")) return;
+    if (!t.classList.contains("toggle-btn") || t.hasAttribute("data-edit-copy")) return;
     const id = Number(t.dataset.id);
     const visible = !(Number(t.dataset.visible) === 1);
     const res = await fetch("/api/admin/products", {
@@ -374,7 +424,124 @@ const exceptionCount = orders.filter(
   });
 </script>
 
+<script>
+  import type { StorefrontCopy, StorefrontCopyKey } from "../../lib/storefront-copy";
+
+  const dialog = document.querySelector<HTMLDialogElement>("#product-copy-dialog");
+  const form = document.querySelector<HTMLFormElement>("#product-copy-form");
+  const title = document.getElementById("product-copy-title");
+  const error = document.getElementById("product-copy-error");
+  const message = document.getElementById("admin-msg");
+  const submit = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const cancel = document.querySelector<HTMLButtonElement>("#cancel-product-copy");
+  const products = JSON.parse(dialog?.dataset.products ?? "{}") as Record<string, { name: string; copy: StorefrontCopy }>;
+  let trigger: HTMLButtonElement | null = null;
+
+  document.getElementById("products-body")?.addEventListener("click", event => {
+    const button = event.target instanceof Element
+      ? event.target.closest<HTMLButtonElement>("[data-edit-copy]")
+      : null;
+    const product = button ? products[button.dataset.editCopy ?? ""] : undefined;
+    if (!button || !product || !dialog || !form || !title || !error) return;
+    trigger = button;
+    title.textContent = `编辑文案 · ${product.name}`;
+    error.hidden = true;
+    for (const field of form.querySelectorAll("textarea")) {
+      field.value = product.copy[field.name as StorefrontCopyKey];
+    }
+    dialog.showModal();
+  });
+
+  cancel?.addEventListener("click", () => dialog?.close());
+  dialog?.addEventListener("cancel", event => {
+    if (submit?.disabled) event.preventDefault();
+  });
+  dialog?.addEventListener("close", () => trigger?.focus());
+  form?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const id = trigger?.dataset.editCopy;
+    if (!id || !dialog || !error || !submit || !cancel) return;
+    const product = products[id];
+    const changes: Partial<StorefrontCopy> = {};
+    for (const field of form.querySelectorAll("textarea")) {
+      const key = field.name as StorefrontCopyKey;
+      const value = field.value.replace(/\r\n/g, "\n");
+      if (value !== product.copy[key].replace(/\r\n/g, "\n")) changes[key] = value;
+    }
+    if (Object.keys(changes).length === 0) {
+      dialog.close();
+      return;
+    }
+    error.hidden = true;
+    submit.disabled = cancel.disabled = true;
+    try {
+      const response = await fetch("/api/admin/products", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: Number(id), storefrontCopy: changes }),
+      });
+      if (!response.ok) {
+        error.textContent = response.status === 401 ? "登录已过期，请重新登录后保存。" : "保存失败，请检查文字长度后重试。";
+        error.hidden = false;
+        return;
+      }
+      Object.assign(product.copy, changes);
+      dialog.close();
+      if (message) {
+        message.textContent = `${product.name} 的文案已更新。`;
+        message.hidden = false;
+      }
+    } catch {
+      error.textContent = "网络异常，请重试。";
+      error.hidden = false;
+    } finally {
+      submit.disabled = cancel.disabled = false;
+    }
+  });
+</script>
+
 <style>
+  .product-copy-dialog {
+    width: min(42rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 1.25rem;
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+    background: var(--surface);
+    color: var(--foreground);
+  }
+
+  .product-copy-dialog::backdrop {
+    background: rgb(15 23 42 / 50%);
+  }
+
+  .product-copy-dialog label {
+    display: grid;
+    gap: 0.35rem;
+    margin: 0.85rem 0;
+    font-size: 0.9rem;
+  }
+
+  .product-copy-dialog textarea {
+    width: 100%;
+    padding: 0.6rem;
+    border: 1px solid var(--border-strong);
+    border-radius: 0.55rem;
+    resize: vertical;
+  }
+
+  .product-copy-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+  }
+
+  #product-copy-error,
+  .sub-code-warn {
+    color: #b42318;
+  }
+
   .admin-head {
     display: flex;
     justify-content: space-between;

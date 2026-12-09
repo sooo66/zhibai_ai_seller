@@ -11,10 +11,12 @@ import BrandIcon from "./BrandIcon.astro";
 
 const products = listVisibleProducts();
 const daituSnap = await getDaituSyncSnapshot();
+const isFreshSync = Boolean(daituSnap.syncedAt && Date.now() - daituSnap.syncedAt <= 120_000);
 const families = groupProductsByFamily(
   products,
-  daituSnap.syncedAt && Date.now() - daituSnap.syncedAt <= 120_000 ? daituSnap.stockByCode : null,
+  isFreshSync ? daituSnap.stockByCode : null,
   daituSnap.descriptionByCode,
+  isFreshSync ? daituSnap.itemByCode : null,
 );
 const sessionUser = getSessionUser(Astro.cookies);
 const alipayEnabled = isAlipay16688Enabled();
@@ -434,7 +436,6 @@ const firstSelectable =
     periodHint: string;
     fulfillType: "card" | "account" | "manual";
     channelTag: string;
-    accountWarning: string;
     notice: PlanNotice;
     inStock: boolean;
     stockCount: number | null;
@@ -793,7 +794,10 @@ const firstSelectable =
         }
       }
 
-      if (hintEl) hintEl.textContent = plan.summary || plan.notice.delivery;
+      if (hintEl) {
+        hintEl.textContent = plan.summary;
+        hintEl.hidden = !plan.summary;
+      }
       if (deliveryEl) deliveryEl.textContent = plan.notice.delivery;
       if (reqEl) reqEl.textContent = plan.notice.requirement;
       if (warrantyEl) warrantyEl.textContent = plan.notice.warranty;
@@ -844,7 +848,7 @@ const firstSelectable =
       if (!modal || !modalTitle || !modalList || !plan) return;
       modalTitle.textContent = plan.name;
       if (modalWarn) {
-        const w = plan.notice.warning || plan.accountWarning;
+        const w = plan.notice.warning;
         if (w) {
           modalWarn.hidden = false;
           modalWarn.textContent = w;

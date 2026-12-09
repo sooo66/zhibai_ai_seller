@@ -3,6 +3,7 @@ import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
 import { upsertCatalog } from "./catalog";
+import type { StorefrontCopy } from "./storefront-copy";
 import { env } from "./env";
 import { encryptOrderSecret, isEncryptedOrderSecret } from "./order-secret";
 import { hashQueryPassword } from "./query-password";
@@ -26,6 +27,7 @@ export type Product = {
   fulfill_type: FulfillType;
   channel_tag: string;
   account_warning: string;
+  storefront_copy: string;
   visible: number;
   sort_order: number;
   created_at: string;
@@ -125,6 +127,9 @@ function migrateSchema(database: Database.Database) {
   }
   if (!columnExists(database, "orders", "shop16688_trade_no")) {
     database.exec(`ALTER TABLE orders ADD COLUMN shop16688_trade_no TEXT`);
+  }
+  if (!columnExists(database, "products", "storefront_copy")) {
+    database.exec("ALTER TABLE products ADD COLUMN storefront_copy TEXT NOT NULL DEFAULT '{}'");
   }
   if (!columnExists(database, "products", "cost_cny")) {
     database.exec(
@@ -343,6 +348,7 @@ export function updateProduct(
     shop16688_goods_no?: string;
     shop16688_url?: string;
     visible?: number | boolean;
+    storefrontCopy?: Partial<StorefrontCopy>;
   },
 ) {
   const current = getProductById(id);
@@ -357,7 +363,8 @@ export function updateProduct(
     .prepare(
       `UPDATE products
        SET name = ?, summary = ?, description = ?, cost_cny = ?, price_cny = ?,
-           shop16688_goods_no = ?, shop16688_url = ?, visible = ?
+           shop16688_goods_no = ?, shop16688_url = ?, visible = ?,
+           storefront_copy = json_patch(storefront_copy, ?)
        WHERE id = ?`,
     )
     .run(
@@ -369,6 +376,7 @@ export function updateProduct(
       patch.shop16688_goods_no ?? current.shop16688_goods_no ?? "",
       patch.shop16688_url ?? current.shop16688_url ?? "",
       visible,
+      JSON.stringify(patch.storefrontCopy ?? {}),
       id,
     );
   return getProductById(id);

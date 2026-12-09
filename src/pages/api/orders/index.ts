@@ -5,7 +5,7 @@ import { takeAttempt, clientKey } from "../../../lib/rate-limit";
 import type { APIRoute } from "astro";
 import { z } from "zod";
 import { getSessionUser } from "../../../lib/auth";
-import { getFreshDaituStock, getStockCount, isInStock } from "../../../lib/daitu-stock";
+import { evaluateProductAvailability, getFreshDaituStock } from "../../../lib/daitu-stock";
 import { createOrder, getProductById } from "../../../lib/db";
 import { isAlipay16688Enabled, resolveShop16688PayUrl } from "../../../lib/shop16688";
 
@@ -55,11 +55,17 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     }
     validateOrderSecretKey();
     const syncSnap = await getFreshDaituStock();
-    const liveStock = getStockCount(syncSnap.stockByCode, product.daitu_code);
-    if (liveStock === null) return Response.json({ error: "暂时无法确认库存，请稍后再试" }, { status: 503 });
-    if (!isInStock(syncSnap.stockByCode, product.daitu_code) || (liveStock !== null && liveStock <= 0)) {
+    const availability = evaluateProductAvailability(syncSnap, product);
+    if (availability.stockCount === null) {
+      return Response.json({ error: "暂时无法确认库存，请稍后再试" }, { status: 503 });
+    }
+    if (!availability.inStock || availability.stockCount <= 0) {
       return new Response(
-        JSON.stringify({ error: "该套餐实时库存已售罄，请刷新页面选择其他规格" }),
+        JSON.stringify({
+          error: availability.blockedReason
+            ? "该套餐上游价格或规格调整中，暂不可下单，请刷新查看其他规格"
+            : "该套餐实时库存已售罄，请刷新页面选择其他规格",
+        }),
         { status: 409, headers: { "Content-Type": "application/json" } },
       );
     }

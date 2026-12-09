@@ -7,6 +7,7 @@ import {
 } from "./db";
 import { validateOrderSecretKey } from "./order-secret";
 import { daituQuery, daituTrade, isDaituDryRun } from "./daitu";
+import { evaluateProductAvailability, getFreshDaituStock } from "./daitu-stock";
 import { sendOrderFulfilledEmail } from "./mailer";
 
 export const LEGACY_PLACEHOLDER_SECRET = "已下单，请稍后查单或联系客服";
@@ -101,6 +102,25 @@ async function runConfirmPaidAndFulfill(orderNo: string): Promise<Order | undefi
     if (upstreamTradeNo) {
       rawSecret = await pollDaituSecret(upstreamTradeNo);
     } else {
+      if (!isDaituDryRun()) {
+        const snap = await getFreshDaituStock(30_000);
+        if (snap.itemByCode) {
+          const check = evaluateProductAvailability(snap, {
+            daitu_code: product.daitu_code,
+            daitu_race: product.daitu_race,
+            price_cny: fresh.amount_cny,
+          });
+          if (check.blockedReason) {
+            console.error(
+              `[fulfill] circuit-breaker blocked order=${orderNo} code=${product.daitu_code} reason=${check.blockedReason}`,
+            );
+            return markOrderFulfillResult(orderNo, {
+              fulfill_status: "error",
+              fulfill_error: `${check.blockedReason}，已拦截自动采购，请人工核对`,
+            });
+          }
+        }
+      }
       const result = await daituTrade({
         sharedCode: product.daitu_code,
         race: product.daitu_race || undefined,

@@ -4,7 +4,7 @@ import { tronAddress } from "../../lib/tron";
 import PageLayout from "../../layouts/PageLayout.astro";
 import { getSessionUser } from "../../lib/auth";
 import { isDaituDryRun } from "../../lib/daitu";
-import { getFreshDaituStock, getStockCount, isInStock } from "../../lib/daitu-stock";
+import { evaluateProductAvailability, getFreshDaituStock } from "../../lib/daitu-stock";
 import { expireOpenOrders, getOrderByNo, getProductById } from "../../lib/db";
 import { devToolsEnabled } from "../../lib/env";
 import { ownsOrder } from "../../lib/order-access";
@@ -33,10 +33,16 @@ const payLabel = paymentStatusLabel(order.payment_status);
 const isOpen =
   !paymentConfigChanged && (order.payment_status === "pending" || order.payment_status === "confirming");
 const liveSnap = isOpen && product ? await getFreshDaituStock(5_000) : null;
-const liveStockCount =
-  liveSnap && product ? getStockCount(liveSnap.stockByCode, product.daitu_code) : null;
-const liveInStock =
-  liveSnap && product ? isInStock(liveSnap.stockByCode, product.daitu_code) : true;
+const liveAvailability =
+  liveSnap && product
+    ? evaluateProductAvailability(liveSnap, {
+        daitu_code: product.daitu_code,
+        daitu_race: product.daitu_race,
+        price_cny: order.amount_cny,
+      })
+    : null;
+const liveStockCount = liveAvailability ? liveAvailability.stockCount : null;
+const liveInStock = liveAvailability ? liveAvailability.inStock : true;
 const allowSimulate = devToolsEnabled();
 const canShowUsdtPayment = !isAlipay16688 && isOpen && (usdt.chain === "xlayer"
   ? /^0x[0-9a-f]{40}$/i.test(usdt.address)

@@ -4,9 +4,19 @@ import { env } from "./env";
 
 export type StockMap = Record<string, number>;
 export type DescriptionMap = Record<string, string>;
+export type DaituItemSnapshot = {
+  code: string;
+  name: string;
+  stock: number;
+  price: number | null;
+  agentPrice: number | null;
+  racePrices: Record<string, number>;
+};
+export type DaituItemMap = Record<string, DaituItemSnapshot>;
 
 export type DaituSyncSnapshot = {
   stockByCode: StockMap | null;
+  itemByCode: DaituItemMap | null;
   descriptionByCode: DescriptionMap;
   syncedAt: number | null;
   configured: boolean;
@@ -17,6 +27,7 @@ const DEFAULT_INTERVAL_MS = 60_000;
 let cache: {
   at: number;
   stockByCode: StockMap;
+  itemByCode: DaituItemMap;
   descriptionByCode: DescriptionMap;
 } | null = null;
 let inflight: Promise<DaituSyncSnapshot> | null = null;
@@ -75,15 +86,59 @@ function htmlToPlainText(raw: string): string {
 
 type DaituRawItem = {
   code?: string;
+  name?: string;
   stock?: number | string;
+  price?: number | string;
+  user_price?: number | string;
+  config?: string;
   description?: string;
   desc?: string;
   content?: string;
   status?: number | string;
 };
 
+function parsePositiveNumber(v: unknown): number | null {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+function parseDaituConfig(raw?: string): {
+  agentPrice: number | null;
+  racePrices: Record<string, number>;
+} {
+  const racePrices: Record<string, number> = Object.create(null);
+  let agentPrice: number | null = null;
+  if (typeof raw !== "string" || !raw.trim()) {
+    return { agentPrice, racePrices };
+  }
+  let section = "";
+  for (const rawLine of raw.replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
+    const secMatch = line.match(/^\[(.+)\]$/);
+    if (secMatch) {
+      section = secMatch[1].trim().toLowerCase();
+      continue;
+    }
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = parsePositiveNumber(line.slice(eqIdx + 1).trim());
+    if (val === null) continue;
+    if (section === "category") {
+      racePrices[key] = val;
+    } else if (section.includes("价格") || key.includes("代理")) {
+      if (agentPrice === null || val < agentPrice) {
+        agentPrice = val;
+      }
+    }
+  }
+  return { agentPrice, racePrices };
+}
+
 async function fetchDaituItems(): Promise<{
   stockByCode: StockMap;
+  itemByCode: DaituItemMap;
   descriptionByCode: DescriptionMap;
 } | null> {
   const baseUrl = env("DAITU_BASE_URL", "https://daituai.cc").replace(/\/$/, "");
@@ -115,13 +170,25 @@ async function fetchDaituItems(): Promise<{
   if (json.code !== 200 || !Array.isArray(json.data)) return null;
 
   const stockByCode: StockMap = Object.create(null);
+  const itemByCode: DaituItemMap = Object.create(null);
   const descriptionByCode: DescriptionMap = Object.create(null);
   for (const cat of json.data) {
     for (const child of cat.children || []) {
       if (!child.code) continue;
       const n = Number(child.stock);
       const disabled = child.status !== undefined && Number(child.status) === 0;
-      stockByCode[child.code] = disabled ? 0 : Number.isFinite(n) ? n : 0;
+      const stock = disabled ? 0 : Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+      stockByCode[child.code] = stock;
+
+      const parsedConfig = parseDaituConfig(child.config);
+      itemByCode[child.code] = {
+        code: child.code,
+        name: typeof child.name === "string" ? child.name.trim() : "",
+        stock,
+        price: parsePositiveNumber(child.user_price) ?? parsePositiveNumber(child.price),
+        agentPrice: parsedConfig.agentPrice,
+        racePrices: parsedConfig.racePrices,
+      };
 
       const rawDesc = child.description || child.desc || child.content || "";
       if (typeof rawDesc === "string" && rawDesc.trim()) {
@@ -129,7 +196,7 @@ async function fetchDaituItems(): Promise<{
       }
     }
   }
-  return { stockByCode, descriptionByCode };
+  return { stockByCode, itemByCode, descriptionByCode };
 }
 
 function isConfigured() {
@@ -140,6 +207,7 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
   if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
+      itemByCode: null,
       descriptionByCode: {},
       syncedAt: null,
       configured: false,
@@ -155,10 +223,12 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
         cache = {
           at: now,
           stockByCode: data.stockByCode,
+          itemByCode: data.itemByCode,
           descriptionByCode: data.descriptionByCode,
         };
         return {
           stockByCode: data.stockByCode,
+          itemByCode: data.itemByCode,
           descriptionByCode: data.descriptionByCode,
           syncedAt: now,
           configured: true,
@@ -171,6 +241,7 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
     }
     return {
       stockByCode: cache?.stockByCode ?? null,
+      itemByCode: cache?.itemByCode ?? null,
       descriptionByCode: cache?.descriptionByCode ?? {},
       syncedAt: cache?.at ?? null,
       configured: true,
@@ -198,6 +269,7 @@ export async function getDaituSyncSnapshot(opts?: { force?: boolean }): Promise<
   if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
+      itemByCode: null,
       descriptionByCode: {},
       syncedAt: null,
       configured: false,
@@ -209,6 +281,7 @@ export async function getDaituSyncSnapshot(opts?: { force?: boolean }): Promise<
   if (!opts?.force && cache && now - cache.at < ttl) {
     return {
       stockByCode: cache.stockByCode,
+      itemByCode: cache.itemByCode,
       descriptionByCode: cache.descriptionByCode,
       syncedAt: cache.at,
       configured: true,
@@ -231,6 +304,7 @@ export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSna
   if (!isConfigured() || isDaituDryRun()) {
     return {
       stockByCode: null,
+      itemByCode: null,
       descriptionByCode: {},
       syncedAt: null,
       configured: false,
@@ -240,13 +314,16 @@ export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSna
   if (cache && now - cache.at < maxAgeMs) {
     return {
       stockByCode: cache.stockByCode,
+      itemByCode: cache.itemByCode,
       descriptionByCode: cache.descriptionByCode,
       syncedAt: cache.at,
       configured: true,
     };
   }
   const snapshot = await refreshNow();
-  return snapshot.syncedAt && Date.now() - snapshot.syncedAt <= maxAgeMs ? snapshot : { ...snapshot, stockByCode: null };
+  return snapshot.syncedAt && Date.now() - snapshot.syncedAt <= maxAgeMs
+    ? snapshot
+    : { ...snapshot, stockByCode: null, itemByCode: null };
 }
 
 export function getStockCount(stockMap: StockMap | null, daituCode: string): number | null {
@@ -258,4 +335,79 @@ export function getStockCount(stockMap: StockMap | null, daituCode: string): num
 
 export function isInStock(stockMap: StockMap | null, daituCode: string) {
   return (getStockCount(stockMap, daituCode) ?? 0) > 0;
+}
+
+export function resolveDaituUnitCost(
+  item: DaituItemSnapshot | undefined,
+  daituRace?: string | null,
+): number | null {
+  if (!item) return null;
+  const race = daituRace?.trim() || "";
+  if (race && Object.keys(item.racePrices).length > 0) {
+    return Object.hasOwn(item.racePrices, race) ? item.racePrices[race] : null;
+  }
+  const candidates = [item.agentPrice, item.price].filter(
+    (v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0,
+  );
+  return candidates.length > 0 ? Math.min(...candidates) : null;
+}
+
+export type ProductAvailability = {
+  inStock: boolean;
+  stockCount: number | null;
+  upstreamCost: number | null;
+  blockedReason: string | null;
+};
+
+/**
+ * Evaluates whether a product is actually sellable against live Daitu data:
+ * - Checks code existence and live stock > 0
+ * - Checks `daitu_race` still exists in upstream `[category]` if the upstream item uses races
+ * - Price circuit-breaker: blocks sale/fulfillment if upstream minimum unit cost exceeds `price_cny`
+ */
+export function evaluateProductAvailability(
+  snapshot: Pick<DaituSyncSnapshot, "stockByCode" | "itemByCode"> | null,
+  product: { daitu_code: string; daitu_race?: string | null; price_cny: number },
+): ProductAvailability {
+  if (isDaituDryRun()) {
+    return { inStock: true, stockCount: 999, upstreamCost: null, blockedReason: null };
+  }
+  if (!snapshot?.stockByCode) {
+    return { inStock: false, stockCount: null, upstreamCost: null, blockedReason: "上游库存暂不可用" };
+  }
+  const rawStock = getStockCount(snapshot.stockByCode, product.daitu_code);
+  if (rawStock === null) {
+    return { inStock: false, stockCount: null, upstreamCost: null, blockedReason: "上游库存暂不可用" };
+  }
+  const item = snapshot.itemByCode?.[product.daitu_code];
+  if (rawStock <= 0 || !item) {
+    return { inStock: false, stockCount: 0, upstreamCost: null, blockedReason: null };
+  }
+
+  const race = product.daitu_race?.trim() || "";
+  if (race && Object.keys(item.racePrices).length > 0 && !Object.hasOwn(item.racePrices, race)) {
+    return {
+      inStock: false,
+      stockCount: 0,
+      upstreamCost: null,
+      blockedReason: `上游规格「${race}」已下架或变更`,
+    };
+  }
+
+  const upstreamCost = resolveDaituUnitCost(item, race);
+  if (upstreamCost !== null && product.price_cny > 0 && upstreamCost > product.price_cny) {
+    return {
+      inStock: false,
+      stockCount: 0,
+      upstreamCost,
+      blockedReason: `上游进价 ¥${upstreamCost} 已高于当前售价 ¥${product.price_cny}`,
+    };
+  }
+
+  return {
+    inStock: true,
+    stockCount: rawStock,
+    upstreamCost,
+    blockedReason: null,
+  };
 }

@@ -17,13 +17,14 @@ export const onRequest: MiddlewareHandler = async ({ request, url, isPrerendered
     }
     const reader = request.body ? request.clone().body?.getReader() : undefined;
     if (reader) {
+      const maxBodyBytes = path === "/api/admin/products" && request.method === "PATCH" ? 114_688 : 16_384;
       let bytes = 0;
       try {
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
           bytes += value.byteLength;
-          if (bytes > 16_384) {
+          if (bytes > maxBodyBytes) {
             void reader.cancel();
             return Response.json({ error: "请求过大" }, { status: 413 });
           }

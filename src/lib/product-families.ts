@@ -1,4 +1,9 @@
-import { getStockCount } from "./daitu-stock";
+import { readStorefrontCopy, type StorefrontCopy } from "./storefront-copy";
+import {
+  evaluateProductAvailability,
+  getStockCount,
+  type DaituItemMap,
+} from "./daitu-stock";
 import type { FulfillType, Product } from "./db";
 import { resolveShop16688PayUrl } from "./shop16688";
 
@@ -109,7 +114,6 @@ export type FamilyPlan = {
   periodHint: string;
   fulfillType: FulfillType;
   channelTag: string;
-  accountWarning: string;
   notice: PlanNotice;
   inStock: boolean;
   stockCount: number | null;
@@ -258,7 +262,7 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   },
 };
 
-function buildPlanNotice(p: Product, upstreamDesc?: string): PlanNotice {
+export function getStorefrontCopy(p: Product, upstreamDesc?: string): StorefrontCopy {
   const isAccount = p.fulfill_type === "account";
   const isManual = p.fulfill_type === "manual";
   const mapped = PLAN_KEYPOINTS_BY_SLUG[p.slug];
@@ -296,12 +300,14 @@ function buildPlanNotice(p: Product, upstreamDesc?: string): PlanNotice {
   ];
 
   return {
+    summary: p.summary || delivery,
     delivery,
     requirement,
     warranty,
     warning,
     officialPolicyText,
-    policyBullets,
+    policyNotes: policyBullets.join("\n"),
+    ...readStorefrontCopy(p.storefront_copy),
   };
 }
 
@@ -309,28 +315,33 @@ export function groupProductsByFamily(
   products: Product[],
   stockByCode: Record<string, number> | null,
   descriptionByCode?: Record<string, string> | null,
+  itemByCode?: DaituItemMap | null,
 ): ProductFamily[] {
   return FAMILY_DEFS.map((def) => {
     const plans = products
       .filter(def.match)
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((p) => {
-        const stockCount = getStockCount(stockByCode, p.daitu_code);
-        const inStock = stockCount !== null && stockCount > 0;
-        const upstreamDesc = descriptionByCode?.[p.daitu_code];
+        const availability = itemByCode
+          ? evaluateProductAvailability({ stockByCode, itemByCode }, p)
+          : null;
+        const stockCount = availability
+          ? availability.stockCount
+          : getStockCount(stockByCode, p.daitu_code);
+        const inStock = availability ? availability.inStock : stockCount !== null && stockCount > 0;
+        const { summary, policyNotes, ...notice } = getStorefrontCopy(p, descriptionByCode?.[p.daitu_code]);
         return {
           id: p.id,
           slug: p.slug,
           name: p.name,
-          summary: p.summary || "",
+          summary,
           description: p.description || "",
           priceCny: p.price_cny,
           planLabel: def.planLabel(p),
           periodHint: def.periodHint(p),
           fulfillType: p.fulfill_type || "card",
           channelTag: p.channel_tag || "",
-          accountWarning: p.account_warning || "",
-          notice: buildPlanNotice(p, upstreamDesc),
+          notice: { ...notice, policyBullets: policyNotes.split(/\r?\n/).map(text => text.trim()).filter(Boolean) },
           inStock,
           stockCount,
           daituCode: p.daitu_code,

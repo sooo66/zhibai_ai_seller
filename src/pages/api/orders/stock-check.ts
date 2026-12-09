@@ -1,6 +1,6 @@
 import { getSessionUser } from "../../../lib/auth";
 import type { APIRoute } from "astro";
-import { getFreshDaituStock, getStockCount, isInStock } from "../../../lib/daitu-stock";
+import { evaluateProductAvailability, getFreshDaituStock } from "../../../lib/daitu-stock";
 import { expireOpenOrders, getOrderByNo, getProductById } from "../../../lib/db";
 
 import { canAccessOrder, orderNotFound } from "../../../lib/order-access";
@@ -31,8 +31,13 @@ export const GET: APIRoute = async ({ url, cookies }) => {
 
   const expired = order.payment_status === "expired";
   const snap = await getFreshDaituStock(5_000);
-  const stockCount = getStockCount(snap.stockByCode, product.daitu_code);
-  const inStock = isInStock(snap.stockByCode, product.daitu_code);
+  const availability = evaluateProductAvailability(snap, {
+    daitu_code: product.daitu_code,
+    daitu_race: product.daitu_race,
+    price_cny: order.amount_cny,
+  });
+  const stockCount = availability.stockCount;
+  const inStock = availability.inStock;
 
   return new Response(
     JSON.stringify({
