@@ -85,18 +85,17 @@ const buildChatGptCardDesc = (opts: {
 }) => `${opts.title}
 ${opts.subtitle}
 
-🔍 下单前必看｜先到兑换站检测账号状态
-下单前请先前往兑换站 https://icdk.cc/ ，打开「查询账号情况」，按页面提示提交完整账号 Session 与图形验证码，先独立检测您当前账号的订阅状态与可充资格，确认符合条件后再下单。
-（此步骤仅查询账号情况，不会消耗卡密或触发扣费；Session 属于敏感登录凭证，切勿在截图或工单中公开泄露。）
+🔍 下单前必看｜免费检测账号状态（无需卡密）
+下单前可先打开兑换站 https://icdk.cc/ ，点击顶部「账号查询」→ 选择 ChatGPT，按页面内「获取 Session」指引粘贴账号 Session JSON 并点击「查询账号与订阅」，即可免费查看当前订阅状态、到期时间、欠费情况及是否可开通，确认无误后再下单。
+（此检测免费且不消耗卡密，查询后页面会自动清除凭据；Session 属于敏感登录信息，切勿在截图或工单中公开泄露。）
 
 ✅ 适用账号与充值前提
 ${opts.accountEligibility.map((line) => `• ${line}`).join("\n")}
 
 📦 购买后获得与自助兑换流程
-• 付款成功后，系统自动发放完整订阅卡密及兑换网址（https://icdk.cc/#redeem）。
-• 打开 https://icdk.cc/#redeem 进入「开始充值」，核验卡密并检测账号，确认信息无误后提交充值（账单抬头可选填，单行最多 64 个字符，留空使用默认抬头）。
-• 提交后请勿重复提交；后续凭同一张完整卡密，可在「兑换进度」（https://icdk.cc/#progress）随时查看处理状态。
-• 充值成功且账单生成就绪后，可在「下载账单」（https://icdk.cc/#bill）输入同一张完整卡密下载官方 Stripe 原始账单；如显示生成中，稍后用原卡密再查即可。${
+• 付款成功后，系统自动发放完整订阅卡密及兑换网址（https://icdk.cc/）。
+• 打开 https://icdk.cc/ 「卡密兑换」，第 1 步粘贴卡密自动识别套餐；第 2 步粘贴账号 Session，可先点击「先查一下这个账号」复核可开通状态（不扣款、不建单），确认后点击「确认兑换」（账单抬头可选填）。
+• 提交后请勿重复提交；凭同一张完整卡密或任务号，可在「查订单」（https://icdk.cc/）实时查看兑换进度，充值成功后按页面指引下载官方 Stripe 原始账单。${
   opts.extraNotes?.length
     ? `\n\n📌 特别提示\n${opts.extraNotes.map((line) => `• ${line}`).join("\n")}`
     : ""
@@ -122,7 +121,7 @@ const GPT_PLUS_HALF_PH_DESC = buildChatGptCardDesc({
   title: "CHATGPT PLUS 半价 · 菲律宾区自助充值卡密",
   subtitle: "半价资格专享订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
   accountEligibility: [
-    "账号必须已具备官方 Plus 半价资格！请务必先前往 https://icdk.cc/ 「查询账号情况」检测账号是否拥有半价资格后再下单。",
+    "账号必须已具备官方 Plus 半价资格！请务必先前往 https://icdk.cc/ 「账号查询」检测账号是否拥有半价资格后再下单。",
     "当前半价通道风控较严，即使账号已通过半价资格核验，提交充值后仍存在失败风险，请确认可接受该风险后再拍。",
     "如检测结果显示原账号没有半价资格，请直接选购本站正价 ChatGPT Plus 套餐，切勿强行购买半价卡密。",
     "仅限当前无生效付费订阅的账号（关闭自动续费不等于已到期），且建议优先使用常规邮箱注册的正常账号。",
@@ -147,7 +146,7 @@ const GPT_PRO_100_CHILE_DESC = buildChatGptCardDesc({
   subtitle: "Pro 100 档订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
   accountEligibility: [
     "适用于当前无任何生效订阅（无 Go / Plus / Pro）的个人 ChatGPT 账号，不限账号地区。",
-    "请务必在下单前先到 https://icdk.cc/ 「查询账号情况」检测当前账号状态，确认无订阅冲突或异常限制后再下单。",
+    "请务必在下单前先到 https://icdk.cc/ 「账号查询」检测当前账号状态，确认无订阅冲突或异常限制后再下单。",
     "如曾通过 iOS / Google Pay 等手机渠道订阅，需在原订阅彻底到期后等待 2–3 天再检测充值。",
   ],
 });
@@ -157,7 +156,7 @@ const GPT_PRO_200_PH_DESC = buildChatGptCardDesc({
   subtitle: "Pro 200 档订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
   accountEligibility: [
     "适用于当前无生效订阅的个人 ChatGPT 账号；续费账号建议在原订阅彻底到期 3 天后再检测并充值。",
-    "请务必先在 https://icdk.cc/ 「查询账号情况」核实账号可充状态，并确认账号可正常登录、无异常风控限制后再下单。",
+    "请务必先在 https://icdk.cc/ 「账号查询」核实账号可充状态，并确认账号可正常登录、无异常风控限制后再下单。",
     "如曾通过手机端订阅或存在账单异常/历史风控，可能导致充值失败，请确认核验通过后再提交。",
   ],
 });
@@ -341,7 +340,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "gpt-go-eg",
     name: "ChatGPT Go · 埃及区",
-    summary: "轻量日常订阅，自动发放卡密；下单前请先到 icdk.cc「查询账号情况」检测账号状态。",
+    summary: "轻量日常订阅，自动发放卡密；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_GO_EG_DESC,
     cost_cny: 27.7,
     price_cny: 34,
@@ -349,14 +348,14 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "埃及区",
     account_warning:
-      "下单前请先前往 https://icdk.cc/ 「查询账号情况」检测您的账号状态与充值资格；卡密售出不支持无理由退款，封号/风控无售后。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态与充值资格；卡密售出不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 2,
   },
   {
     slug: "gpt-plus-half-ph",
     name: "ChatGPT Plus 半价 · 菲区",
-    summary: "仅限已具备 Plus 半价资格的账号，下单前务必先到 icdk.cc「查询账号情况」核验半价资格。",
+    summary: "仅限已具备 Plus 半价资格的账号，下单前务必先到 icdk.cc「账号查询」核验半价资格。",
     description: GPT_PLUS_HALF_PH_DESC,
     cost_cny: 57,
     price_cny: 69,
@@ -364,7 +363,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "半价通道",
     account_warning:
-      "下单前务必先前往 https://icdk.cc/ 「查询账号情况」检测是否具备半价资格！半价通道风控较严，核验通过仍可能失败；无资格请选购本站正价 Plus。",
+      "下单前务必先前往 https://icdk.cc/ 「账号查询」检测是否具备半价资格！半价通道风控较严，核验通过仍可能失败；无资格请选购本站正价 Plus。",
     visible: 1,
     sort_order: 4,
   },
@@ -401,7 +400,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "gpt-pro-10x-chile",
     name: "ChatGPT Pro 100 · 智利区",
-    summary: "ChatGPT Pro 100（智利区）自动发卡；下单前请先到 icdk.cc「查询账号情况」检测账号状态。",
+    summary: "ChatGPT Pro 100（智利区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_PRO_100_CHILE_DESC,
     cost_cny: 585,
     price_cny: 698,
@@ -409,7 +408,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "智利区",
     account_warning:
-      "下单前请先前往 https://icdk.cc/ 「查询账号情况」检测账号状态，确认当前无生效订阅后再下单；卡密发出后不支持无理由退款，封号/风控无售后。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测账号状态，确认当前无生效订阅后再下单；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 18,
   },
@@ -461,7 +460,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "gpt-pro-50x-chile",
     name: "ChatGPT Pro 50x · 智利区",
-    summary: "ChatGPT Pro 500（智利区）自动发卡；下单前请先到 icdk.cc「查询账号情况」检测账号状态。",
+    summary: "ChatGPT Pro 500（智利区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_PRO_500_CHILE_DESC,
     cost_cny: 2920,
     price_cny: 3504,
@@ -470,14 +469,14 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "下单前请先前往 https://icdk.cc/ 「查询账号情况」检测账号状态，确认无生效订阅；Pro 500 充值须等待原单专卡资金就绪；卡密发出后不支持无理由退款，封号/风控无售后。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测账号状态，确认无生效订阅；Pro 500 充值须等待原单专卡资金就绪；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 38,
   },
   {
     slug: "gpt-plus-ph",
     name: "ChatGPT Plus · 菲区通道",
-    summary: "ChatGPT Plus（菲律宾区）自动发卡；下单前请先到 icdk.cc「查询账号情况」检测账号状态。",
+    summary: "ChatGPT Plus（菲律宾区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_PLUS_PH_DESC,
     cost_cny: 105,
     price_cny: 126,
@@ -486,14 +485,14 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "下单前请先前往 https://icdk.cc/ 「查询账号情况」检测您的账号状态（推荐 Gmail 账号，须为无生效订阅状态）；卡密发出后不支持无理由退款，封号/风控无售后。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态（推荐 Gmail 账号，须为无生效订阅状态）；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 5,
   },
   {
     slug: "gpt-pro-20x-ph",
     name: "ChatGPT Pro 20x · 菲区通道",
-    summary: "ChatGPT Pro 200（菲律宾区）自动发卡；下单前请先到 icdk.cc「查询账号情况」检测账号状态。",
+    summary: "ChatGPT Pro 200（菲律宾区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_PRO_200_PH_DESC,
     cost_cny: 960,
     price_cny: 1152,
@@ -502,7 +501,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "下单前请先前往 https://icdk.cc/ 「查询账号情况」检测您的账号状态（续费建议彻底到期 3 天后再充）；卡密发出后不支持无理由退款，封号/风控无售后。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态（续费建议彻底到期 3 天后再充）；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 28,
   },

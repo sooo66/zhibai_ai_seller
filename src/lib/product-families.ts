@@ -148,17 +148,17 @@ type PlanKeyPoints = {
 const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   "gpt-go-eg": {
     delivery: "自动发放 ChatGPT Go 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认当前无生效订阅后再下单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认当前无生效订阅后再下单",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-half-ph": {
     delivery: "自动发放半价 Plus 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "务必先到 icdk.cc「查询账号情况」检测是否具备半价资格；半价风控较严，无资格请选本站正价 Plus",
+    requirement: "务必先到 icdk.cc「账号查询」检测是否具备半价资格；半价风控较严，无资格请选本站正价 Plus",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-pro-10x-chile": {
     delivery: "自动发放 Pro 100（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载账单",
-    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认当前无生效订阅后再下单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认当前无生效订阅后再下单",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-ios": {
@@ -190,17 +190,17 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   },
   "gpt-pro-50x-chile": {
     delivery: "自动发放 Pro 500（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认无生效订阅；Pro 500 须等专卡资金就绪",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认无生效订阅；Pro 500 须等专卡资金就绪",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-ph": {
     delivery: "自动发放 Plus（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态（推荐 Gmail，须无生效订阅）后再下单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态（推荐 Gmail，须无生效订阅）后再下单",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-pro-20x-ph": {
     delivery: "自动发放 Pro 200（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态（续费建议彻底到期 3 天后再充）后再下单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态（续费建议彻底到期 3 天后再充）后再下单",
     warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "codex-points": {

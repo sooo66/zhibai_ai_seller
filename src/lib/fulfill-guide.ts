@@ -40,9 +40,9 @@ export function getFulfillGuide(product?: Pick<Product, "slug" | "fulfill_type">
       actionUrl: "https://icdk.cc/#redeem",
       actionLabel: "打开自助兑换站 icdk.cc ↗",
       steps: [
-        "（推荐）提交充值前可先在 https://icdk.cc/ 的「查询账号情况」提交账号 Session 与图形验证码，确认账号状态与可充资格。",
-        "复制上方发货内容中的完整订阅卡密，打开兑换站（https://icdk.cc/#redeem），在「开始充值」核验卡密并检测账号，确认后提交（账单抬头可选填，最多 64 字符，留空使用默认抬头）。",
-        "提交后凭同一张完整卡密可在「兑换进度」（https://icdk.cc/#progress）随时查看状态；充值成功且账单就绪后，可在「下载账单」（https://icdk.cc/#bill）输入同一张完整卡密下载官方 Stripe 原始账单。",
+        "（推荐）提交前可在 https://icdk.cc/ 点击顶部「账号查询」，按页面指引粘贴账号 Session JSON 点击「查询账号与订阅」，免费核验账号订阅状态与可开通资格。",
+        "复制上方发货内容中的完整卡密，打开 https://icdk.cc/「卡密兑换」，第 1 步输入卡密自动识别套餐；第 2 步粘贴账号 Session，可先点「先查一下这个账号」复核后再点「确认兑换」。",
+        "提交后可凭同一张完整卡密或任务号在「查订单」实时查看进度；充值成功且账单就绪后，可按页面指引凭原卡密下载官方 Stripe 原始账单。",
       ],
     };
   }

@@ -395,7 +395,6 @@ const firstSelectable =
               </button>
             </div>
             <div class="policy-sheet-body">
-              <div class="policy-warning-box" id="policy-modal-warning" hidden></div>
               <div class="policy-section-label" id="policy-modal-official-label" hidden>
                 完整商品说明与售后政策
               </div>
@@ -527,7 +526,6 @@ const firstSelectable =
     // Policy modal controls
     const modal = document.querySelector<HTMLDialogElement>("#policy-modal");
     const modalTitle = document.getElementById("policy-modal-title");
-    const modalWarn = document.getElementById("policy-modal-warning");
     const modalOfficialLabel = document.getElementById("policy-modal-official-label");
     const modalOfficial = document.getElementById("policy-modal-official");
     const modalList = document.getElementById("policy-modal-list");
@@ -855,16 +853,6 @@ const firstSelectable =
       const plan = currentPlan();
       if (!modal || !modalTitle || !modalList || !plan) return;
       modalTitle.textContent = plan.name;
-      if (modalWarn) {
-        const w = plan.notice.warning;
-        if (w) {
-          modalWarn.hidden = false;
-          modalWarn.textContent = w;
-        } else {
-          modalWarn.hidden = true;
-          modalWarn.textContent = "";
-        }
-      }
       if (modalOfficial) {
         const hasOfficial = Boolean(plan.notice.officialPolicyText);
         modalOfficial.hidden = !hasOfficial;
@@ -1856,17 +1844,6 @@ const firstSelectable =
     font-weight: 600;
     color: var(--muted-foreground);
     letter-spacing: 0.02em;
-  }
-
-  .policy-warning-box {
-    margin-bottom: 1rem;
-    padding: 0.75rem 0.9rem;
-    border-radius: 0.7rem;
-    background: var(--amber-bg);
-    border: 1px solid var(--amber-border);
-    color: var(--amber-text);
-    font-size: 0.82rem;
-    line-height: 1.55;
   }
 
   .policy-official-box {
