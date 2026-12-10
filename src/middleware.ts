@@ -17,7 +17,12 @@ export const onRequest: MiddlewareHandler = async ({ request, url, isPrerendered
     }
     const reader = request.body ? request.clone().body?.getReader() : undefined;
     if (reader) {
-      const maxBodyBytes = path === "/api/admin/products" && request.method === "PATCH" ? 114_688 : 16_384;
+      const maxBodyBytes =
+        path === "/api/v1/upstream/callback"
+          ? 1024 * 1024
+          : path === "/api/admin/products" && request.method === "PATCH"
+            ? 114_688
+            : 16_384;
       let bytes = 0;
       try {
         for (;;) {

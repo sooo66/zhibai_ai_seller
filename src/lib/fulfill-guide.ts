@@ -26,38 +26,23 @@ export function getFulfillGuide(product?: Pick<Product, "slug" | "fulfill_type">
     };
   }
 
-  if (slug === "gpt-pro-20x-ph") {
+  if (
+    slug === "gpt-go-eg" ||
+    slug === "gpt-plus-half-ph" ||
+    slug === "gpt-plus-ph" ||
+    slug === "gpt-pro-10x-chile" ||
+    slug === "gpt-pro-20x-ph" ||
+    slug === "gpt-pro-50x-chile"
+  ) {
     return {
-      title: "ChatGPT Pro（菲区）排队自助充值教程",
-      subtitle: "请在 7 天内使用卡密，按队列顺序自动处理。",
+      title: "ChatGPT 订阅卡密自助充值与账单教程",
+      subtitle: "前往 icdk.cc 核验卡密、检测账号并提交充值；凭同一张卡密可查进度与下载 Stripe 账单。",
+      actionUrl: "https://icdk.cc/#redeem",
+      actionLabel: "打开自助兑换站 icdk.cc ↗",
       steps: [
-        "复制上方发货卡密，并打开发货信息中附带的充值站点（续费账号需彻底到期 3 天后再提交）。",
-        "在充值页面输入卡密，并按指引填写 ChatGPT 登录邮箱及页面要求的 Token / Cookie 凭证。",
-        "提交后系统将按队列依次处理，可在充值站进度页查看结果；完成后系统会自动清理敏感凭证，回 ChatGPT 核对 Pro 状态。",
-      ],
-    };
-  }
-
-  if (slug === "gpt-plus-ph") {
-    return {
-      title: "ChatGPT Plus（菲区）自助充值教程",
-      subtitle: "卡密永久有效，请确认账号符合条件后再提交。",
-      steps: [
-        "确认待充值账号已恢复 Free 状态，且非微软邮箱注册、未低价充过或领取过官方 0 元会员。",
-        "复制上方卡密，打开随卡附带的自助充值站点，按页面指引填写账号并提交充值。",
-        "提交后等待系统处理完成并回 ChatGPT 核对订阅；若老号续费未成功，可等待 1–3 天重试或注册新号使用同一张卡密充值。",
-      ],
-    };
-  }
-
-  if (slug === "gpt-pro-50x-chile") {
-    return {
-      title: "ChatGPT Pro 50x（智利区）自助充值教程",
-      subtitle: "不限账号地区，仅限当前无任何订阅（无 GO/PLUS/PRO）的普通号。",
-      steps: [
-        "确认当前账号无任何生效订阅；若曾通过 iOS / Google Pay 手机端订阅，需在原订阅到期后等待 2–3 天。",
-        "复制上方发货卡密，打开随卡附带的充值站点，核对账号后输入卡密提交。",
-        "处理中请勿重复提交；完成后登录 ChatGPT 确认 Pro 50x 订阅生效。",
+        "复制上方发货内容中的完整订阅卡密，打开兑换站（https://icdk.cc/#redeem），在「开始充值」核验卡密并检测账号，确认后提交（账单抬头可选填，最多 64 字符，留空使用默认抬头）。",
+        "提交后可凭同一张完整卡密，在「兑换进度」（https://icdk.cc/#progress）随时查看当前充值状态。",
+        "充值成功且账单就绪后，可在「下载账单」（https://icdk.cc/#bill）输入同一张完整卡密下载官方 Stripe 原始账单。",
       ],
     };
   }
@@ -88,16 +73,14 @@ export function getFulfillGuide(product?: Pick<Product, "slug" | "fulfill_type">
     };
   }
 
-  if (slug.startsWith("grok-")) {
+  if (slug === "grok-plus" || slug === "grok-premium") {
     return {
-      title: "Grok 卡密自助充值教程",
-      subtitle: "仅限当前为 Free 状态的原号充值（关闭自动续费不等于已到期）。",
-      actionUrl: "https://aiee.fun",
-      actionLabel: "打开充值站 aiee.fun ↗",
+      title: "Grok 月付卡密自助充值教程",
+      subtitle: "已有 X（Twitter）蓝 V 订阅的账号，须等订阅完全到期后才能充值（取消自动续费≠已到期）。",
       steps: [
-        "登录你的 Grok 账号，确认套餐页面明确显示为 Free 状态（仍在有效期内的账号请勿提交）。",
-        "复制上方发货卡密，前往充值站 aiee.fun 选择对应套餐，填写账号与卡密并提交（处理中切勿重复提交）。",
-        "等待处理完成后，回到账号「设置 → 订阅/账单」核对套餐有效期及对应权益。",
+        "确认待充值 X / Grok 账号当前无生效中的蓝 V 订阅。",
+        "复制上方发货卡密与附带兑换网址，按页面指引完成账号授权、预检和确认提交。",
+        "请以原单查询结果为准；遇异常或结果未明时切勿重复提交，凭订单号联系客服协助。",
       ],
     };
   }

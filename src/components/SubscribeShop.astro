@@ -779,6 +779,10 @@ const firstSelectable =
           stockBadgeEl.hidden = false;
           stockBadgeEl.textContent = "库存 0 · 已售罄";
           stockBadgeEl.dataset.tone = "oos";
+        } else if (plan.stockCount === -1) {
+          stockBadgeEl.hidden = false;
+          stockBadgeEl.textContent = "现货充足";
+          stockBadgeEl.dataset.tone = "ok";
         } else if (typeof plan.stockCount === "number") {
           stockBadgeEl.hidden = false;
           if (plan.stockCount <= 5) {
@@ -821,6 +825,10 @@ const firstSelectable =
         if (p.stockCount === 0) {
           stockSpan.className = "pill-stock oos";
           stockSpan.textContent = "已售罄";
+          btn.appendChild(stockSpan);
+        } else if (!simulatedStock && p.stockCount === -1) {
+          stockSpan.className = "pill-stock";
+          stockSpan.textContent = "现货";
           btn.appendChild(stockSpan);
         } else if (!simulatedStock && typeof p.stockCount === "number") {
           stockSpan.className = p.stockCount <= 5 ? "pill-stock low" : "pill-stock";

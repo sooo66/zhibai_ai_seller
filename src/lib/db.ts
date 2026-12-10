@@ -58,6 +58,22 @@ export type PaymentStatus =
   | "expired"
   | "manual_review";
 
+export type UpstreamOrder = {
+  downstream_order_no: string;
+  order_no: string;
+  sku_id: number;
+  quantity: number;
+  cdk_prefix: string;
+  callback_url: string;
+  upstream_order_id: number | null;
+  upstream_order_no: string | null;
+  status: string;
+  next_poll_at: number;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Order = {
   id: number;
   order_no: string;
@@ -213,6 +229,31 @@ function migrateSchema(database: Database.Database) {
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       redeemed_at TEXT
     );
+
+    CREATE TABLE IF NOT EXISTS upstream_orders (
+      downstream_order_no TEXT PRIMARY KEY,
+      order_no TEXT NOT NULL,
+      sku_id INTEGER NOT NULL,
+      quantity INTEGER NOT NULL DEFAULT 1,
+      cdk_prefix TEXT NOT NULL DEFAULT '',
+      callback_url TEXT NOT NULL DEFAULT '',
+      upstream_order_id INTEGER,
+      upstream_order_no TEXT,
+      status TEXT NOT NULL DEFAULT 'submitting',
+      next_poll_at INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS upstream_callback_events (
+      event_id TEXT PRIMARY KEY,
+      order_no TEXT NOT NULL,
+      downstream_order_no TEXT NOT NULL,
+      upstream_order_id INTEGER,
+      status TEXT NOT NULL DEFAULT '',
+      received_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   database.exec(
@@ -247,6 +288,10 @@ function migrateSchema(database: Database.Database) {
   database.exec(
     `CREATE INDEX IF NOT EXISTS idx_redeem_vouchers_slug_status
      ON redeem_vouchers(product_slug, status)`,
+  );
+  database.exec(
+    `CREATE INDEX IF NOT EXISTS idx_upstream_orders_order_no
+     ON upstream_orders(order_no, created_at DESC)`,
   );
 }
 
@@ -668,13 +713,140 @@ export function findOrdersForChainPayment(amountUsdt: number, timestamp: number)
 
 export function listOrdersAwaitingFulfillment() {
   return getDb().prepare(`
-    SELECT * FROM orders WHERE payment_status = 'paid'
-      AND (fulfill_status = 'none' OR
-        (daitu_trade_no IS NOT NULL AND COALESCE(fulfill_started_at, 0) < unixepoch() - 120
-          AND (fulfill_status IN ('error', 'processing')
-            OR (fulfill_status = 'done' AND (deliver_secret IS NULL OR deliver_secret = '已下单，请稍后查单或联系客服')))))
-    ORDER BY coalesce(fulfill_started_at, 0), id LIMIT 8
+    SELECT o.* FROM orders o
+    WHERE o.payment_status = 'paid'
+      AND (
+        o.fulfill_status = 'none'
+        OR (
+          o.fulfill_status = 'processing'
+          AND EXISTS (
+            SELECT 1 FROM upstream_orders u
+            WHERE u.order_no = o.order_no
+              AND u.status IN ('submitting', 'pending_payment', 'paid', 'fulfilling', 'partially_delivered')
+              AND u.next_poll_at <= unixepoch()
+          )
+        )
+      )
+    ORDER BY coalesce(o.fulfill_started_at, 0), o.id LIMIT 8
   `).all() as Order[];
+}
+
+export function getLatestUpstreamOrder(orderNo: string): UpstreamOrder | undefined {
+  return getDb()
+    .prepare(
+      `SELECT * FROM upstream_orders
+       WHERE order_no = ?
+       ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(orderNo) as UpstreamOrder | undefined;
+}
+
+export function getUpstreamOrderByDownstreamNo(
+  downstreamOrderNo: string,
+): UpstreamOrder | undefined {
+  return getDb()
+    .prepare("SELECT * FROM upstream_orders WHERE downstream_order_no = ?")
+    .get(downstreamOrderNo) as UpstreamOrder | undefined;
+}
+
+export function ensureUpstreamOrder(input: {
+  orderNo: string;
+  skuId: number;
+  quantity?: number;
+  cdkPrefix?: string;
+  callbackUrl?: string;
+  allowNewAfterCanceled?: boolean;
+}): UpstreamOrder {
+  const database = getDb();
+  return database.transaction(() => {
+    const existing = database
+      .prepare("SELECT * FROM upstream_orders WHERE order_no = ? ORDER BY rowid DESC LIMIT 1")
+      .get(input.orderNo) as UpstreamOrder | undefined;
+    if (existing) {
+      if (existing.status !== "canceled" || !input.allowNewAfterCanceled) {
+        return existing;
+      }
+    }
+    const countRow = database
+      .prepare("SELECT COUNT(*) AS cnt FROM upstream_orders WHERE order_no = ?")
+      .get(input.orderNo) as { cnt: number };
+    const attempt = (countRow?.cnt ?? 0) + 1;
+    const downstreamOrderNo = attempt === 1 ? input.orderNo : `${input.orderNo}-R${attempt}`;
+    database
+      .prepare(
+        `INSERT INTO upstream_orders (
+          downstream_order_no, order_no, sku_id, quantity, cdk_prefix, callback_url, status, next_poll_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'submitting', 0)`,
+      )
+      .run(
+        downstreamOrderNo,
+        input.orderNo,
+        input.skuId,
+        input.quantity ?? 1,
+        input.cdkPrefix ?? "",
+        input.callbackUrl ?? "",
+      );
+    return database
+      .prepare("SELECT * FROM upstream_orders WHERE downstream_order_no = ?")
+      .get(downstreamOrderNo) as UpstreamOrder;
+  }).immediate();
+}
+
+export function updateUpstreamOrder(
+  downstreamOrderNo: string,
+  patch: {
+    upstream_order_id?: number | null;
+    upstream_order_no?: string | null;
+    status?: string;
+    next_poll_at?: number;
+    last_error?: string | null;
+  },
+) {
+  const current = getUpstreamOrderByDownstreamNo(downstreamOrderNo);
+  if (!current) return undefined;
+  getDb()
+    .prepare(
+      `UPDATE upstream_orders
+       SET upstream_order_id = COALESCE(?, upstream_order_id),
+           upstream_order_no = COALESCE(?, upstream_order_no),
+           status = ?,
+           next_poll_at = ?,
+           last_error = ?,
+           updated_at = datetime('now')
+       WHERE downstream_order_no = ?`,
+    )
+    .run(
+      patch.upstream_order_id ?? null,
+      patch.upstream_order_no ?? null,
+      patch.status ?? current.status,
+      patch.next_poll_at !== undefined ? patch.next_poll_at : current.next_poll_at,
+      patch.last_error !== undefined ? patch.last_error : current.last_error,
+      downstreamOrderNo,
+    );
+  return getUpstreamOrderByDownstreamNo(downstreamOrderNo);
+}
+
+export function recordUpstreamCallbackEvent(input: {
+  eventId: string;
+  orderNo: string;
+  downstreamOrderNo: string;
+  upstreamOrderId?: number | null;
+  status: string;
+}): boolean {
+  const res = getDb()
+    .prepare(
+      `INSERT OR IGNORE INTO upstream_callback_events (
+        event_id, order_no, downstream_order_no, upstream_order_id, status
+      ) VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.eventId,
+      input.orderNo,
+      input.downstreamOrderNo,
+      input.upstreamOrderId ?? null,
+      input.status,
+    );
+  return res.changes === 1;
 }
 
 /* ---------------- Redeem Vouchers (16688 Auto-Card -> Magfield Fulfill) ---------------- */
@@ -835,19 +1007,28 @@ export function listOrders(limit = 100) {
     .all(limit) as Order[];
 }
 
-export function claimFulfillment(orderNo: string) {
+export function claimFulfillment(orderNo: string, allowRetryFromError = false) {
   return getDb().prepare(`
     UPDATE orders SET fulfill_status = 'processing', fulfill_started_at = unixepoch()
     WHERE order_no = ? AND payment_status = 'paid'
       AND (
         fulfill_status = 'none'
+        OR (? = 1 AND fulfill_status = 'error')
+        OR (fulfill_status = 'processing' AND (
+          EXISTS (
+            SELECT 1 FROM upstream_orders u
+            WHERE u.order_no = orders.order_no
+              AND u.status IN ('submitting', 'pending_payment', 'paid', 'fulfilling', 'partially_delivered')
+              AND u.next_poll_at <= unixepoch()
+          )
+          OR COALESCE(fulfill_started_at, 0) < unixepoch() - 120
+        ))
         OR (daitu_trade_no IS NOT NULL AND (
           fulfill_status = 'error' OR (fulfill_status = 'done'
             AND (deliver_secret IS NULL OR deliver_secret = '已下单，请稍后查单或联系客服'))
-          OR (fulfill_status = 'processing' AND COALESCE(fulfill_started_at, 0) < unixepoch() - 120)
         ))
       )
-  `).run(orderNo).changes === 1;
+  `).run(orderNo, allowRetryFromError ? 1 : 0).changes === 1;
 }
 
 export function markOrderPaid(orderNo: string, paymentTxId?: string | null) {

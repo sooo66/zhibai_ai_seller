@@ -1,15 +1,29 @@
-import crypto from "crypto";
-import { isDaituDryRun } from "./daitu";
 import { env } from "./env";
+import {
+  isUpstreamConfigured,
+  isUpstreamDryRun,
+  pickLocalizedText,
+  upstreamListProducts,
+  type UpstreamProduct,
+  type UpstreamSku,
+} from "./upstream";
 
 export type StockMap = Record<string, number>;
 export type DescriptionMap = Record<string, string>;
+
 export type DaituItemSnapshot = {
   code: string;
+  productId: number;
+  productSlug: string;
+  skuId: number;
+  skuCode: string;
   name: string;
-  stock: number;
+  stock: number; // -1 = unlimited, 0 = out of stock, >0 = exact stock
+  stockStatus: string;
+  isActive: boolean;
   price: number | null;
   agentPrice: number | null;
+  supportsCdkPrefix: boolean;
   racePrices: Record<string, number>;
 };
 export type DaituItemMap = Record<string, DaituItemSnapshot>;
@@ -32,18 +46,11 @@ let cache: {
 } | null = null;
 let inflight: Promise<DaituSyncSnapshot> | null = null;
 let timerStarted = false;
+let backoffUntilMs = 0;
 
 function getIntervalMs() {
-  const sec = Number(env("DAITU_SYNC_INTERVAL_SEC", "60"));
+  const sec = Number(env("UPSTREAM_SYNC_INTERVAL_SEC", env("DAITU_SYNC_INTERVAL_SEC", "60")));
   return Number.isFinite(sec) && sec >= 15 ? sec * 1000 : DEFAULT_INTERVAL_MS;
-}
-
-function sign(data: Record<string, string | number>, appKey: string) {
-  const filtered = Object.entries(data)
-    .filter(([k, v]) => k !== "sign" && v !== "" && v !== undefined && v !== null)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  const qs = filtered.map(([k, v]) => `${k}=${v}`).join("&");
-  return crypto.createHash("md5").update(`${qs}&key=${appKey}`).digest("hex");
 }
 
 function htmlToPlainText(raw: string): string {
@@ -69,12 +76,12 @@ function htmlToPlainText(raw: string): string {
     .replace(/<\/(p|div|li|h[1-6]|tr|ul|ol|section|article)>/gi, "\n")
     .replace(/<li[^>]*>/gi, "• ")
     .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/gi, " ")
-    .replace(/&amp;/gi, "&")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;/gi, "'")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
     .replace(/([\u4e00-\u9fff])(https?:\/\/)/g, "$1 $2")
     .replace(/\r\n/g, "\n")
     .split("\n")
@@ -84,127 +91,127 @@ function htmlToPlainText(raw: string): string {
     .trim();
 }
 
-type DaituRawItem = {
-  code?: string;
-  name?: string;
-  stock?: number | string;
-  price?: number | string;
-  user_price?: number | string;
-  config?: string;
-  description?: string;
-  desc?: string;
-  content?: string;
-  status?: number | string;
-};
-
 function parsePositiveNumber(v: unknown): number | null {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-function parseDaituConfig(raw?: string): {
-  agentPrice: number | null;
-  racePrices: Record<string, number>;
-} {
-  const racePrices: Record<string, number> = Object.create(null);
-  let agentPrice: number | null = null;
-  if (typeof raw !== "string" || !raw.trim()) {
-    return { agentPrice, racePrices };
-  }
-  let section = "";
-  for (const rawLine of raw.replace(/\r\n/g, "\n").split("\n")) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#") || line.startsWith(";")) continue;
-    const secMatch = line.match(/^\[(.+)\]$/);
-    if (secMatch) {
-      section = secMatch[1].trim().toLowerCase();
-      continue;
-    }
-    const eqIdx = line.indexOf("=");
-    if (eqIdx <= 0) continue;
-    const key = line.slice(0, eqIdx).trim();
-    const val = parsePositiveNumber(line.slice(eqIdx + 1).trim());
-    if (val === null) continue;
-    if (section === "category") {
-      racePrices[key] = val;
-    } else if (section.includes("价格") || key.includes("代理")) {
-      if (agentPrice === null || val < agentPrice) {
-        agentPrice = val;
-      }
-    }
-  }
-  return { agentPrice, racePrices };
+function normalizeUpstreamStock(product: UpstreamProduct, sku: UpstreamSku): number {
+  if (!product.is_active || !sku.is_active) return 0;
+  if (sku.stock_quantity === -1 && sku.stock_status === "unlimited") return -1;
+  if (sku.stock_quantity === -1) return -1;
+  const n = Number(sku.stock_quantity);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.floor(n);
 }
 
-async function fetchDaituItems(): Promise<{
+function productSupportsCdkPrefix(product: UpstreamProduct): boolean {
+  const fields = product.manual_form_schema?.fields;
+  if (!Array.isArray(fields)) return false;
+  return fields.some((f) => f && (f.key === "cdk_prefix" || f.key === "workbench_cdk_prefix"));
+}
+
+async function fetchUpstreamItems(): Promise<{
   stockByCode: StockMap;
   itemByCode: DaituItemMap;
   descriptionByCode: DescriptionMap;
 } | null> {
-  const baseUrl = env("DAITU_BASE_URL", "https://daituai.cc").replace(/\/$/, "");
-  const appId = env("DAITU_APP_ID");
-  const appKey = env("DAITU_APP_KEY");
-  if (!appId || !appKey) return null;
+  if (!isUpstreamConfigured()) return null;
+  if (Date.now() < backoffUntilMs) return null;
 
-  const payload: Record<string, string | number> = { app_id: appId };
-  payload.sign = sign(payload, appKey);
-  const body = new URLSearchParams();
-  for (const [k, v] of Object.entries(payload)) body.set(k, String(v));
+  const allProducts: UpstreamProduct[] = [];
+  const seenIds = new Set<number>();
+  const pageSize = 50;
+  let page = 1;
+  let expectedTotal: number | null = null;
 
-  const res = await fetch(`${baseUrl}/shared/commodity/items`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-      "User-Agent": "magfield-seller/0.2",
-    },
-    body,
-    cache: "no-store",
-    signal: AbortSignal.timeout(12_000),
-  });
-  const rawText = (await res.text()).replace(/^\uFEFF/, "");
-  const json = JSON.parse(rawText) as {
-    code?: number;
-    data?: Array<{ children?: DaituRawItem[] }>;
-  };
-  if (json.code !== 200 || !Array.isArray(json.data)) return null;
+  while (page <= 20) {
+    const res = await upstreamListProducts({ page, pageSize, includeInactive: false });
+    if (res.status === 429 || res.status === 503) {
+      const waitSec = res.retryAfterSec ?? (res.status === 429 ? 30 : 10);
+      backoffUntilMs = Date.now() + waitSec * 1000;
+      console.warn(`[upstream] catalog fetch deferred HTTP ${res.status}, retry after ${waitSec}s`);
+      return null;
+    }
+    if (res.status === 403 || res.status === 401) {
+      backoffUntilMs = Date.now() + 60_000;
+      console.error(
+        `[upstream] catalog auth/IP error HTTP ${res.status}: ${res.data?.error_code || ""}`,
+      );
+      return null;
+    }
+    if (res.status !== 200 || !res.data?.ok || !Array.isArray(res.data.items)) {
+      return null;
+    }
+
+    if (typeof res.data.total === "number") expectedTotal = res.data.total;
+    for (const item of res.data.items) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        allProducts.push(item);
+      }
+    }
+    if (res.data.items.length < pageSize) break;
+    if (expectedTotal !== null && allProducts.length >= expectedTotal) break;
+    page += 1;
+  }
 
   const stockByCode: StockMap = Object.create(null);
   const itemByCode: DaituItemMap = Object.create(null);
   const descriptionByCode: DescriptionMap = Object.create(null);
-  for (const cat of json.data) {
-    for (const child of cat.children || []) {
-      if (!child.code) continue;
-      const n = Number(child.stock);
-      const disabled = child.status !== undefined && Number(child.status) === 0;
-      const stock = disabled ? 0 : Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
-      stockByCode[child.code] = stock;
 
-      const parsedConfig = parseDaituConfig(child.config);
-      itemByCode[child.code] = {
-        code: child.code,
-        name: typeof child.name === "string" ? child.name.trim() : "",
+  for (const product of allProducts) {
+    const title = pickLocalizedText(product.title) || product.slug;
+    const rawContent = pickLocalizedText(product.content) || pickLocalizedText(product.description);
+    const plainDesc = rawContent ? htmlToPlainText(rawContent) : "";
+    const supportsPrefix = productSupportsCdkPrefix(product);
+    const skus = Array.isArray(product.skus) ? product.skus : [];
+    const activeSkus = skus.filter((s) => s.is_active);
+    const primarySku = activeSkus[0] ?? skus[0];
+
+    const registerKey = (key: string, sku: UpstreamSku) => {
+      const stock = normalizeUpstreamStock(product, sku);
+      const price = parsePositiveNumber(sku.price_amount) ?? parsePositiveNumber(product.price_amount);
+      stockByCode[key] = stock;
+      itemByCode[key] = {
+        code: key,
+        productId: product.id,
+        productSlug: product.slug,
+        skuId: sku.id,
+        skuCode: sku.sku_code,
+        name: title,
         stock,
-        price: parsePositiveNumber(child.user_price) ?? parsePositiveNumber(child.price),
-        agentPrice: parsedConfig.agentPrice,
-        racePrices: parsedConfig.racePrices,
+        stockStatus: sku.stock_status || "",
+        isActive: Boolean(product.is_active && sku.is_active),
+        price,
+        agentPrice: price,
+        supportsCdkPrefix: supportsPrefix,
+        racePrices: Object.create(null),
       };
-
-      const rawDesc = child.description || child.desc || child.content || "";
-      if (typeof rawDesc === "string" && rawDesc.trim()) {
-        descriptionByCode[child.code] = htmlToPlainText(rawDesc);
+      if (plainDesc) {
+        descriptionByCode[key] = plainDesc;
       }
+    };
+
+    // Index by product.slug (canonical) and by explicit sku id ("sku:<id>" and "<id>")
+    if (primarySku && product.slug) {
+      registerKey(product.slug, primarySku);
+    }
+    for (const sku of skus) {
+      registerKey(String(sku.id), sku);
+      registerKey(`sku:${sku.id}`, sku);
     }
   }
+
   return { stockByCode, itemByCode, descriptionByCode };
 }
 
 function isConfigured() {
-  return Boolean(env("DAITU_APP_ID") && env("DAITU_APP_KEY"));
+  return isUpstreamConfigured();
 }
 
 async function refreshNow(): Promise<DaituSyncSnapshot> {
-  if (!isConfigured() || isDaituDryRun()) {
+  if (!isConfigured() || isUpstreamDryRun()) {
     return {
       stockByCode: null,
       itemByCode: null,
@@ -217,7 +224,7 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
 
   inflight = (async () => {
     try {
-      const data = await fetchDaituItems();
+      const data = await fetchUpstreamItems();
       if (data) {
         const now = Date.now();
         cache = {
@@ -253,7 +260,7 @@ async function refreshNow(): Promise<DaituSyncSnapshot> {
 
 /** Ensures a single periodic background refresh loop runs once credentials are configured. */
 export function ensureDaituPeriodicSync() {
-  if (timerStarted || !isConfigured() || isDaituDryRun()) return;
+  if (timerStarted || !isConfigured() || isUpstreamDryRun()) return;
   timerStarted = true;
   const intervalMs = getIntervalMs();
   const handle = setInterval(() => {
@@ -266,7 +273,7 @@ export function ensureDaituPeriodicSync() {
 
 /** Returns latest cached stock & upstream descriptions, refreshing automatically when stale. */
 export async function getDaituSyncSnapshot(opts?: { force?: boolean }): Promise<DaituSyncSnapshot> {
-  if (!isConfigured() || isDaituDryRun()) {
+  if (!isConfigured() || isUpstreamDryRun()) {
     return {
       stockByCode: null,
       itemByCode: null,
@@ -301,7 +308,7 @@ export async function getDaituStockByCode(): Promise<StockMap | null> {
  * Used at order creation and pre-payment stock gates to prevent paying for just-sold-out SKUs.
  */
 export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSnapshot> {
-  if (!isConfigured() || isDaituDryRun()) {
+  if (!isConfigured() || isUpstreamDryRun()) {
     return {
       stockByCode: null,
       itemByCode: null,
@@ -321,20 +328,25 @@ export async function getFreshDaituStock(maxAgeMs = 5_000): Promise<DaituSyncSna
     };
   }
   const snapshot = await refreshNow();
-  return snapshot.syncedAt && Date.now() - snapshot.syncedAt <= maxAgeMs
+  // Per V2 manual §4: if refresh fails due to rate limit/blip, keep last confirmed stock when reasonably fresh (<= 5 min)
+  const acceptableAge = Math.max(maxAgeMs, 300_000);
+  return snapshot.syncedAt && Date.now() - snapshot.syncedAt <= acceptableAge
     ? snapshot
     : { ...snapshot, stockByCode: null, itemByCode: null };
 }
 
-export function getStockCount(stockMap: StockMap | null, daituCode: string): number | null {
-  if (isDaituDryRun()) return 999;
+export function getStockCount(stockMap: StockMap | null, code: string): number | null {
+  if (isUpstreamDryRun()) return 999;
   if (!stockMap) return null;
-  if (!Object.hasOwn(stockMap, daituCode)) return 0;
-  return Math.max(0, Math.floor(stockMap[daituCode] ?? 0));
+  if (!Object.hasOwn(stockMap, code)) return 0;
+  const raw = stockMap[code];
+  if (raw === -1) return -1;
+  return Math.max(0, Math.floor(raw ?? 0));
 }
 
-export function isInStock(stockMap: StockMap | null, daituCode: string) {
-  return (getStockCount(stockMap, daituCode) ?? 0) > 0;
+export function isInStock(stockMap: StockMap | null, code: string) {
+  const count = getStockCount(stockMap, code);
+  return count !== null && (count === -1 || count > 0);
 }
 
 export function resolveDaituUnitCost(
@@ -354,52 +366,74 @@ export function resolveDaituUnitCost(
 
 export type ProductAvailability = {
   inStock: boolean;
-  stockCount: number | null;
+  stockCount: number | null; // -1 = unlimited, 0 = sold out, >0 = finite
   upstreamCost: number | null;
+  skuId: number | null;
+  supportsCdkPrefix: boolean;
   blockedReason: string | null;
 };
 
 /**
- * Evaluates whether a product is actually sellable against live Daitu data:
- * - Checks code existence and live stock > 0
- * - Checks `daitu_race` still exists in upstream `[category]` if the upstream item uses races
- * - Price circuit-breaker: blocks sale/fulfillment if upstream minimum unit cost exceeds `price_cny`
+ * Evaluates whether a product is actually sellable against live upstream API data:
+ * - Preserves `-1` as unlimited stock (`inStock: true`)
+ * - Marks products not supplied by the upstream API as sold out (`inStock: false, stockCount: 0`)
+ * - Price circuit-breaker: blocks sale/fulfillment if upstream unit price exceeds `price_cny`
  */
 export function evaluateProductAvailability(
   snapshot: Pick<DaituSyncSnapshot, "stockByCode" | "itemByCode"> | null,
   product: { daitu_code: string; daitu_race?: string | null; price_cny: number },
 ): ProductAvailability {
-  if (isDaituDryRun()) {
-    return { inStock: true, stockCount: 999, upstreamCost: null, blockedReason: null };
+  if (isUpstreamDryRun()) {
+    return {
+      inStock: true,
+      stockCount: 999,
+      upstreamCost: null,
+      skuId: 1,
+      supportsCdkPrefix: true,
+      blockedReason: null,
+    };
   }
   if (!snapshot?.stockByCode) {
-    return { inStock: false, stockCount: null, upstreamCost: null, blockedReason: "上游库存暂不可用" };
+    return {
+      inStock: false,
+      stockCount: null,
+      upstreamCost: null,
+      skuId: null,
+      supportsCdkPrefix: false,
+      blockedReason: "上游库存暂不可用",
+    };
   }
   const rawStock = getStockCount(snapshot.stockByCode, product.daitu_code);
   if (rawStock === null) {
-    return { inStock: false, stockCount: null, upstreamCost: null, blockedReason: "上游库存暂不可用" };
+    return {
+      inStock: false,
+      stockCount: null,
+      upstreamCost: null,
+      skuId: null,
+      supportsCdkPrefix: false,
+      blockedReason: "上游库存暂不可用",
+    };
   }
   const item = snapshot.itemByCode?.[product.daitu_code];
-  if (rawStock <= 0 || !item) {
-    return { inStock: false, stockCount: 0, upstreamCost: null, blockedReason: null };
-  }
-
-  const race = product.daitu_race?.trim() || "";
-  if (race && Object.keys(item.racePrices).length > 0 && !Object.hasOwn(item.racePrices, race)) {
+  if (!item || !item.isActive || (rawStock !== -1 && rawStock <= 0)) {
     return {
       inStock: false,
       stockCount: 0,
-      upstreamCost: null,
-      blockedReason: `上游规格「${race}」已下架或变更`,
+      upstreamCost: item ? resolveDaituUnitCost(item, product.daitu_race) : null,
+      skuId: item?.skuId ?? null,
+      supportsCdkPrefix: item?.supportsCdkPrefix ?? false,
+      blockedReason: null,
     };
   }
 
-  const upstreamCost = resolveDaituUnitCost(item, race);
+  const upstreamCost = resolveDaituUnitCost(item, product.daitu_race);
   if (upstreamCost !== null && product.price_cny > 0 && upstreamCost > product.price_cny) {
     return {
       inStock: false,
       stockCount: 0,
       upstreamCost,
+      skuId: item.skuId,
+      supportsCdkPrefix: item.supportsCdkPrefix,
       blockedReason: `上游进价 ¥${upstreamCost} 已高于当前售价 ¥${product.price_cny}`,
     };
   }
@@ -408,6 +442,8 @@ export function evaluateProductAvailability(
     inStock: true,
     stockCount: rawStock,
     upstreamCost,
+    skuId: item.skuId,
+    supportsCdkPrefix: item.supportsCdkPrefix,
     blockedReason: null,
   };
 }

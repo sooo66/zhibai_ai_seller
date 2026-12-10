@@ -30,7 +30,10 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    const order = await confirmPaidAndFulfill(body.orderNo);
+    const order = await confirmPaidAndFulfill(body.orderNo, {
+      allowNewAttemptAfterCanceled: true,
+      allowRetryFromError: true,
+    });
     return new Response(JSON.stringify({ orderNo: order?.order_no, fulfillStatus: order?.fulfill_status }), {
       status: 200,
       headers: { "Content-Type": "application/json" },

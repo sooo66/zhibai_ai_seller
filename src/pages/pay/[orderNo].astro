@@ -384,6 +384,8 @@ const paymentQr = canShowUsdtPayment
                 ? "库存待确认"
                 : liveStockCount === 0
                 ? "已售罄"
+                : liveStockCount === -1
+                ? "现货充足"
                 : typeof liveStockCount === "number"
                   ? liveStockCount <= 5
                     ? `库存紧张 · 仅剩 ${liveStockCount} 件`
@@ -514,6 +516,8 @@ const paymentQr = canShowUsdtPayment
     } else if (!inStock || stockCount === 0) {
       liveStockEl.classList.add("is-oos");
       liveStockEl.textContent = "已售罄（0 件）· 请勿付款";
+    } else if (stockCount === -1) {
+      liveStockEl.textContent = "现货充足";
     } else if (typeof stockCount === "number") {
       if (stockCount <= 5) {
         liveStockEl.classList.add("is-low");

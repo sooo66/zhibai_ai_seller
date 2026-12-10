@@ -301,6 +301,49 @@ Gemini Ultra 代充值 · 1个月 · 正规 iOS 充值渠道｜200 美元档位
 /** Canonical Magfield A/C catalog — upserted on boot. Prices = round(Daitu 至尊代理价 × 1.15). */
 export const CATALOG_ROWS: CatalogRow[] = [
   {
+    slug: "gpt-go-eg",
+    name: "ChatGPT Go · 埃及区",
+    summary: "轻量日常使用，付款成功后自动发放订阅卡密（前往 icdk.cc 核验兑换，支持查进度与下载 Stripe 账单）。",
+    description: `ChatGPT Go · 埃及区
+轻量日常使用，付款成功后自动发卡。
+
+📦 交付与兑换说明
+• 付款后自动发放完整订阅卡密与兑换网址（https://icdk.cc/#redeem）。
+• 打开兑换站「开始充值」，核验卡密并检测账号，确认后提交充值；账单抬头可选填（单行最多 64 字符，留空使用默认抬头）。
+• 后续凭同一张完整卡密，可在「兑换进度」（https://icdk.cc/#progress）查看状态，并在充值成功后于「下载账单」（https://icdk.cc/#bill）下载 Stripe 原始账单。`,
+    cost_cny: 27.7,
+    price_cny: 34,
+    daitu_code: "chatgpt-go",
+    fulfill_type: "card",
+    channel_tag: "埃及区",
+    account_warning:
+      "请在兑换站（icdk.cc）先核验卡密并检测账号条件后再提交充值；妥善保存原卡密用于查询进度和下载账单。",
+    visible: 1,
+    sort_order: 2,
+  },
+  {
+    slug: "gpt-plus-half-ph",
+    name: "ChatGPT Plus 半价 · 菲区",
+    summary: "仅限已具备 Plus 半价资格的账号，自动发放订阅卡密（icdk.cc 核验兑换）。",
+    description: `ChatGPT Plus 半价 · 菲律宾区
+符合资格的 Plus 半价订阅，付款成功后自动发卡。
+
+⚠️ 开通半价 Plus，账号必须已有半价资格
+• 目前半价账号风控较严，即使已通过半价资格核验，充值仍可能失败。
+• 付款后请前往兑换站（https://icdk.cc/#redeem）核验卡密和账号的半价资格，确认后提交充值。
+• 若原账号没有半价资格，请选择正价 ChatGPT Plus。
+• 凭同一张完整卡密可在 https://icdk.cc/#progress 查询进度，充值成功后于 https://icdk.cc/#bill 下载账单。`,
+    cost_cny: 57,
+    price_cny: 69,
+    daitu_code: "chatgpt-plus-half",
+    fulfill_type: "card",
+    channel_tag: "半价通道",
+    account_warning:
+      "开通半价 Plus 账号必须已有半价资格！目前半价账号风控较严，即使通过半价资格核验仍可能失败，无半价资格请选购正价 Plus。",
+    visible: 1,
+    sort_order: 4,
+  },
+  {
     slug: "gpt-plus-ios",
     name: "ChatGPT Plus · iOS 美区",
     summary: "iOS 渠道自助卡密，支持覆盖充值至原号（推荐 Gmail 账号）。",
@@ -331,6 +374,27 @@ export const CATALOG_ROWS: CatalogRow[] = [
       "不可充账号：谷歌账单逾期、谷歌宽限期、卡付未取消、谷歌自动续费未取消、团队版、0元购账号均不可充，强行充值不到账需自行承担责任。",
     visible: 1,
     sort_order: 15,
+  },
+  {
+    slug: "gpt-pro-10x-chile",
+    name: "ChatGPT Pro 100 · 智利区",
+    summary: "ChatGPT Pro 100（智利区）订阅卡密，付款成功后自动发卡（icdk.cc 核验兑换）。",
+    description: `ChatGPT Pro 100 · 智利区
+Pro 100 订阅，付款成功后自动发卡。
+
+📦 交付与兑换说明
+• 付款后自动发放完整订阅卡密与兑换网址（https://icdk.cc/#redeem）。
+• 在兑换站「开始充值」核验卡密并检测账号，确认后提交；账单抬头可选填（最多 64 字符）。
+• 凭同一张完整卡密可在 https://icdk.cc/#progress 查充值进度，充值成功后于 https://icdk.cc/#bill 下载 Stripe 原始账单。`,
+    cost_cny: 585,
+    price_cny: 698,
+    daitu_code: "chatgpt-pro100",
+    fulfill_type: "card",
+    channel_tag: "智利区",
+    account_warning:
+      "请在兑换站（icdk.cc）先检测账号状态后再提交充值；妥善保存完整卡密用于查询进度与下载 Stripe 账单。",
+    visible: 1,
+    sort_order: 18,
   },
   {
     slug: "gpt-pro-10x-ios",
@@ -383,50 +447,50 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "gpt-pro-50x-chile",
     name: "ChatGPT Pro 50x · 智利区",
-    summary: "不限地区自助卡密，仅限当前无任何订阅的普通账号充值。",
+    summary: "ChatGPT Pro 500（智利区）订阅卡密，自动发卡（icdk.cc 核验兑换）。",
     description: GPT_PRO_50X_CHILE_DESC,
-    cost_cny: 3130,
-    price_cny: 3600,
-    daitu_code: "GPTPRO25X-CHILE-20260930",
+    cost_cny: 2920,
+    price_cny: 3504,
+    daitu_code: "chatgpt-pro500",
     shop16688_goods_no: "G56183572",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号条件：不限地区，但仅限当前无任何订阅（无 GO/PLUS/PRO）的普通号；曾用 iOS/Google Pay 订阅需到期后等 2–3 天再充。",
+      "账号条件：请在兑换站（icdk.cc）检测账号确认当前无生效订阅后再提交；Pro 500 充值须等待原单专卡资金就绪。",
     visible: 1,
-    sort_order: 45,
+    sort_order: 38,
   },
   {
     slug: "gpt-plus-ph",
     name: "ChatGPT Plus · 菲区通道",
-    summary: "菲区特惠卡密自助充，卡密永久有效不退不换（禁微软邮箱/0元购号）。",
+    summary: "ChatGPT Plus（菲律宾区）自动发卡，前往 icdk.cc 核验兑换，支持查进度与下载 Stripe 账单。",
     description: GPT_PLUS_PH_DESC,
-    cost_cny: 112,
-    price_cny: 129,
-    daitu_code: "6D66FF49218BF45C",
+    cost_cny: 105,
+    price_cny: 126,
+    daitu_code: "chatgpt-plus",
     shop16688_goods_no: "G34984790",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "严格限制：禁止微软邮箱、低价充过或领过 0 元会员的账号；续费需变 Free 后充（有概率充不上，能接受换新号再拍）；卡密售出不退不换。",
+      "请在兑换站（icdk.cc）先核验卡密并检测账号状态后再提交充值；妥善保存完整卡密以便查询进度和下载 Stripe 账单。",
     visible: 1,
     sort_order: 5,
   },
   {
     slug: "gpt-pro-20x-ph",
     name: "ChatGPT Pro 20x · 菲区通道",
-    summary: "菲区 Pro 卡密排队自助充（需提交邮箱+Token/Cookie，卡密 7 天内使用）。",
+    summary: "ChatGPT Pro 200（菲律宾区）自动发卡，前往 icdk.cc 核验兑换，支持查进度与下载 Stripe 账单。",
     description: GPT_PRO_20X_PH_DESC,
-    cost_cny: 1030,
-    price_cny: 1185,
-    daitu_code: "69526F78D0568841",
+    cost_cny: 960,
+    price_cny: 1152,
+    daitu_code: "chatgpt-pro200",
     shop16688_goods_no: "G54902132",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "特别售后规则：续费需彻底到期 3 天后再充，卡密 7 天内使用、售出不退不换；若掉订阅需自行联系 OpenAI 官方客服，官方实际退款到账后扣 20% 处理费退还剩余金额。",
+      "请在兑换站（icdk.cc）先检测账号状态后再提交充值；妥善保存完整卡密用于查询进度与下载 Stripe 账单。",
     visible: 1,
-    sort_order: 55,
+    sort_order: 28,
   },
   {
     slug: "codex-points",
@@ -448,32 +512,32 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "grok-plus",
     name: "Grok Plus · 美区蓝V",
-    summary: "美区卡付自助充至原号，仅限 Free 状态账号（不含 Grok Bot）。",
+    summary: "Grok Plus 月付自助充值卡密，已有蓝 V 订阅须等完全到期后再充。",
     description: GROK_PLUS_DESC,
-    cost_cny: 55,
+    cost_cny: 52,
     price_cny: 63,
-    daitu_code: "0B96BC7C7F85809E",
+    daitu_code: "grok-plus-monthly",
     shop16688_goods_no: "G19167737",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号必须为 Free 状态（关闭自动续费不等于已到期），已有订阅请勿提交；本商品不含 Grok Bot，不承诺无限额度。",
+      "已有 X（Twitter）蓝 V 订阅的账号，须等订阅完全到期后才能充值（即使已取消自动续费，只要仍在有效期内也无法充值）。",
     visible: 1,
     sort_order: 70,
   },
   {
     slug: "grok-premium",
     name: "Grok Premium · 美区",
-    summary: "美区卡付原号自助充（含 Grok Bot/Cursor/X 权益，仅限 Free 账号）。",
+    summary: "Grok Premium 月付自助充值卡密，已有蓝 V 订阅须等完全到期后再充。",
     description: GROK_TIER_DESC("Premium"),
-    cost_cny: 230,
-    price_cny: 265,
-    daitu_code: "C01878BB9126D760",
+    cost_cny: 190,
+    price_cny: 228,
+    daitu_code: "grok-premium-monthly",
     shop16688_goods_no: "G92548557",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号必须为 Free 状态（关闭自动续费不等于已到期）；Grok 与 Cursor 共享额度非无限使用，Cursor 权益不等同于独立 Cursor Pro。",
+      "已有 X（Twitter）蓝 V 订阅的账号，须等订阅完全到期后才能充值（即使已取消自动续费，只要仍在有效期内也无法充值）。",
     visible: 1,
     sort_order: 75,
   },

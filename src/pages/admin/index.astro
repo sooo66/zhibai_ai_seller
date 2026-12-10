@@ -68,7 +68,7 @@ const exceptionCount = orders.filter(
         <p class="meta">
           货源余额：{balance === null ? "未知" : `¥${balance}`}
           {shopName ? ` · ${shopName}` : ""}
-          {dryRun ? " · DRY_RUN 开启（不会真实扣带土余额）" : ""}
+          {dryRun ? " · DRY_RUN 开启（不会真实扣货源余额）" : ""}
           {" · 支付通道：" +
             enabledProviders.map((p) => p.label).join("、") +
             (providers.some((p) => !p.enabled) ? "（含未启用占位）" : "")}
@@ -86,7 +86,7 @@ const exceptionCount = orders.filter(
 
     <p id="admin-msg" class="msg" hidden data-testid="admin-msg"></p>
 
-    <h2>商品（至尊拿货价 × 1.15 与 16688 映射）</h2>
+    <h2>商品（货源拿货价与 16688 映射）</h2>
     <div class="table-wrap">
       <table data-testid="admin-products">
         <thead>
@@ -190,8 +190,10 @@ const exceptionCount = orders.filter(
           : up.blockedReason
             ? `⚠ ${up.blockedReason}`
             : up.stockCount === 0
-              ? "货源无货/编码已下架"
-              : `货源余 ${up.stockCount}${up.upstreamCost ? ` · 进价 ¥${up.upstreamCost}` : ""}`;
+              ? "货源无货/未提供"
+              : up.stockCount === -1
+                ? `货源无限库存${up.upstreamCost ? ` · 进价 ¥${up.upstreamCost}` : ""}`
+                : `货源余 ${up.stockCount}${up.upstreamCost ? ` · 进价 ¥${up.upstreamCost}` : ""}`;
         const upWarn = Boolean(up && (up.blockedReason || up.stockCount === 0));
         return `
       <tr data-id="${p.id}">

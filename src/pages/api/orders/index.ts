@@ -59,7 +59,7 @@ export const POST: APIRoute = async ({ request, cookies, clientAddress }) => {
     if (availability.stockCount === null) {
       return Response.json({ error: "暂时无法确认库存，请稍后再试" }, { status: 503 });
     }
-    if (!availability.inStock || availability.stockCount <= 0) {
+    if (!availability.inStock || (availability.stockCount !== -1 && availability.stockCount <= 0)) {
       return new Response(
         JSON.stringify({
           error: availability.blockedReason
