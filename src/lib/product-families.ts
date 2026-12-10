@@ -1,4 +1,11 @@
+import { readStorefrontCopy, type StorefrontCopy } from "./storefront-copy";
+import {
+  evaluateProductAvailability,
+  getStockCount,
+  type DaituItemMap,
+} from "./daitu-stock";
 import type { FulfillType, Product } from "./db";
+import { resolveShop16688PayUrl } from "./shop16688";
 
 export type FamilyId =
   | "chatgpt"
@@ -23,6 +30,9 @@ export const FAMILY_DEFS: FamilyMeta[] = [
     productLabel: "ChatGPT",
     match: (p) => p.slug.startsWith("gpt-"),
     planLabel: (p) => {
+      if (p.slug === "gpt-go-eg") return "Go · 埃及区";
+      if (p.slug === "gpt-plus-half-ph") return "Plus 半价 · 菲区";
+      if (p.slug === "gpt-pro-10x-chile") return "Pro 100 · 智利区";
       if (p.channel_tag) {
         if (p.slug.includes("plus")) return `Plus · ${p.channel_tag}`;
         if (p.slug.includes("pro-20x")) return `Pro 20x · ${p.channel_tag}`;
@@ -66,12 +76,16 @@ export const FAMILY_DEFS: FamilyMeta[] = [
     productLabel: "Gemini",
     match: (p) => p.slug.startsWith("gemini-"),
     planLabel: (p) => {
+      if (p.slug === "gemini-pro-ios") return "Pro 卡密";
+      if (p.slug === "gemini-ultra-5x-ios") return "Ultra 5X 卡密";
+      if (p.slug === "gemini-ultra-20x-ios") return "Ultra 20X 卡密";
       if (p.slug.includes("topup")) return "Ultra 20X 代充";
       if (p.slug.includes("5x")) return "Ultra 5X 成品号";
       if (p.slug.includes("20x")) return "Ultra 20X 成品号";
       return "成品号";
     },
-    periodHint: (p) => (p.slug.includes("topup") ? "/ 月" : ""),
+    periodHint: (p) =>
+      p.slug.includes("topup") || p.slug.endsWith("-ios") ? "/ 月" : "",
   },
   {
     id: "codex",
@@ -103,10 +117,12 @@ export type FamilyPlan = {
   periodHint: string;
   fulfillType: FulfillType;
   channelTag: string;
-  accountWarning: string;
   notice: PlanNotice;
   inStock: boolean;
+  stockCount: number | null;
   daituCode: string;
+  shop16688GoodsNo: string;
+  shop16688PayUrl: string;
 };
 
 export type ProductFamily = {
@@ -130,6 +146,21 @@ type PlanKeyPoints = {
  * Full verbatim policy is always displayed in the "查看完整售后政策" modal.
  */
 const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
+  "gpt-go-eg": {
+    delivery: "自动发放 ChatGPT Go 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认当前无生效订阅后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
+  },
+  "gpt-plus-half-ph": {
+    delivery: "自动发放半价 Plus 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
+    requirement: "务必先到 icdk.cc「账号查询」检测是否具备半价资格；半价风控较严，无资格请选本站正价 Plus",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
+  },
+  "gpt-pro-10x-chile": {
+    delivery: "自动发放 Pro 100（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载账单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认当前无生效订阅后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
+  },
   "gpt-plus-ios": {
     delivery: "发放 iOS 渠道自助充值卡密 + 专用充值地址（美/巴/加礼品卡）",
     requirement:
@@ -158,23 +189,19 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
     warranty: "质保 30 天不掉订阅，掉订阅按天退差价；封号无售后",
   },
   "gpt-pro-50x-chile": {
-    delivery: "发放智利区自助充值卡密 + 充值地址，充至本人原号（非成品号）",
-    requirement:
-      "不限地区，但仅限当前无任何订阅（无 GO/PLUS/PRO）的普通号；曾用手机端订阅需到期后等 2–3 天",
-    warranty: "订阅期掉订阅扣已用天数退差价（正常到期/额度用尽不算）；封号不质保",
+    delivery: "自动发放 Pro 500（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态，确认无生效订阅；Pro 500 须等专卡资金就绪",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-ph": {
-    delivery: "发放菲区自助充值卡密（永久有效不过期，卡密售出不退不换）",
-    requirement:
-      "禁止微软邮箱、低价充过或领过 0 元会员账号；续费需等变 Free 后充（充不上需接受换新号）",
-    warranty: "质保 30 天不掉订阅，掉订阅按天退差价；封号无售后",
+    delivery: "自动发放 Plus（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态（推荐 Gmail，须无生效订阅）后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-pro-20x-ph": {
-    delivery:
-      "发放菲区 Pro 充值卡密，至充值站提交登录邮箱 + Token/Cookie 按队列自动处理（7 天内使用，不退不换）",
-    requirement: "续费需彻底到期 3 天后再充（有概率充不上，能接受换新号再拍）",
-    warranty:
-      "掉订阅/账单异常需客户自行联系 OpenAI 官方客服，官方实际退款到账后扣 20% 处理费退还剩余金额；封号无售后",
+    delivery: "自动发放 Pro 200（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
+    requirement: "下单前请先到 icdk.cc「账号查询」检测账号状态（续费建议彻底到期 3 天后再充）后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "codex-points": {
     delivery: "发放兑换卡密，前往指定站点（aiee.fun）登录账号自助兑换",
@@ -182,17 +209,14 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
     warranty: "仅保障有效卡密兑换到账；账号封禁或类型不符无法质保",
   },
   "grok-plus": {
-    delivery: "发放美区卡付自助充值卡密，前往充值站（aiee.fun）充至本人原号（不含 Grok Bot）",
-    requirement: "账号必须为 Free 状态，关闭自动续费不等于已到期，已有订阅请勿提交",
-    warranty:
-      "订阅期内异常掉订联系客服核实按规则处理（正常到期/额度用尽/限频不算）；封号及账号问题不质保",
+    delivery: "付款后自动发放 Grok Plus 月付卡密，按订单指引完成账号授权、预检与确认",
+    requirement: "已有 X（Twitter）蓝 V 订阅须等完全到期后再充（取消自动续费≠已到期）",
+    warranty: "卡密发出后不支持无理由退款；遇异常勿重复提交凭单号联系客服，封号及平台风控不在售后范围内",
   },
   "grok-premium": {
-    delivery: "发放美区卡付自助卡密（aiee.fun）充至原号，含 Grok Bot / Cursor / X 权益",
-    requirement:
-      "账号必须为 Free 状态（关闭自动续费≠已到期）；Grok 与 Cursor 共享额度，非独立 Cursor Pro",
-    warranty:
-      "订阅期内非封禁停用导致的异常掉订核实处理（正常到期/额度用尽不算）；封号及账号问题不质保",
+    delivery: "付款后自动发放 Grok Premium 月付卡密，按订单指引完成账号授权、预检与确认",
+    requirement: "已有 X（Twitter）蓝 V 订阅须等完全到期后再充（取消自动续费≠已到期）",
+    warranty: "卡密发出后不支持无理由退款；遇异常勿重复提交凭单号联系客服，封号及平台风控不在售后范围内",
   },
   "grok-super": {
     delivery: "发放美区卡付自助卡密（aiee.fun）充至原号，含 Grok Bot / Cursor / X 权益",
@@ -214,6 +238,24 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
     requirement: "直接登录交付成品号（附接码地址 mailcom.yeahzi.app），保持稳定纯净网络",
     warranty: "质保首次登录（12 小时内反馈）+ 质保 30 天订阅；不含封号质保",
   },
+  "gemini-pro-ios": {
+    delivery: "发放 iOS 渠道自助充值卡密 + 充值说明，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
+  "gemini-ultra-5x-ios": {
+    delivery: "发放 iOS 渠道 Ultra 5X 自助充值卡密，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
+  "gemini-ultra-20x-ios": {
+    delivery: "发放 iOS 渠道 Ultra 20X 自助充值卡密，需电脑端安装插件提取账号 Token 兑换（独享非家庭组）",
+    requirement:
+      "严禁已有会员或试用订阅充值（不支持叠加/升级覆盖，取消续费≠已到期，勿自行删 Google One）；仅限当前免费谷歌账号",
+    warranty: "质保 30 天订阅（掉订阅带单号和截图核实处理）；不承诺指定模型或反重力地区资格，封号无售后",
+  },
   "gemini-ultra-5x-account": {
     delivery: "正规 iOS 渠道 99.99 美元档成品号（交付 账号----密码----辅助邮箱----2FA密钥）",
     requirement: "本商品为成品号而非充到自有谷歌号；登录后勿频繁切 IP 或多人共享",
@@ -231,7 +273,7 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   },
 };
 
-function buildPlanNotice(p: Product, upstreamDesc?: string): PlanNotice {
+export function getStorefrontCopy(p: Product, upstreamDesc?: string): StorefrontCopy {
   const isAccount = p.fulfill_type === "account";
   const isManual = p.fulfill_type === "manual";
   const mapped = PLAN_KEYPOINTS_BY_SLUG[p.slug];
@@ -257,7 +299,7 @@ function buildPlanNotice(p: Product, upstreamDesc?: string): PlanNotice {
     "售后规则以完整商品说明为准；封号通常不在质保范围内";
 
   const warning = p.account_warning || mapped?.warning || "";
-  const officialPolicyText = (upstreamDesc || "").trim() || (p.description || "").trim();
+  const officialPolicyText = (p.description || "").trim() || (upstreamDesc || "").trim();
 
   const policyBullets = [
     isAccount
@@ -269,12 +311,14 @@ function buildPlanNotice(p: Product, upstreamDesc?: string): PlanNotice {
   ];
 
   return {
+    summary: p.summary || delivery,
     delivery,
     requirement,
     warranty,
     warning,
     officialPolicyText,
-    policyBullets,
+    policyNotes: policyBullets.join("\n"),
+    ...readStorefrontCopy(p.storefront_copy),
   };
 }
 
@@ -282,31 +326,38 @@ export function groupProductsByFamily(
   products: Product[],
   stockByCode: Record<string, number> | null,
   descriptionByCode?: Record<string, string> | null,
+  itemByCode?: DaituItemMap | null,
 ): ProductFamily[] {
   return FAMILY_DEFS.map((def) => {
     const plans = products
       .filter(def.match)
       .sort((a, b) => a.sort_order - b.sort_order)
       .map((p) => {
-        const known =
-          stockByCode && Object.prototype.hasOwnProperty.call(stockByCode, p.daitu_code);
-        const inStock = !known || (stockByCode![p.daitu_code] ?? 0) > 0;
-        const upstreamDesc = descriptionByCode?.[p.daitu_code];
+        const availability = itemByCode
+          ? evaluateProductAvailability({ stockByCode, itemByCode }, p)
+          : null;
+        const stockCount = availability
+          ? availability.stockCount
+          : getStockCount(stockByCode, p.daitu_code);
+        const inStock = availability ? availability.inStock : stockCount !== null && (stockCount === -1 || stockCount > 0);
+        const { summary, policyNotes, ...notice } = getStorefrontCopy(p, descriptionByCode?.[p.daitu_code]);
         return {
           id: p.id,
           slug: p.slug,
           name: p.name,
-          summary: p.summary || "",
+          summary,
           description: p.description || "",
           priceCny: p.price_cny,
           planLabel: def.planLabel(p),
           periodHint: def.periodHint(p),
           fulfillType: p.fulfill_type || "card",
           channelTag: p.channel_tag || "",
-          accountWarning: p.account_warning || "",
-          notice: buildPlanNotice(p, upstreamDesc),
+          notice: { ...notice, policyBullets: policyNotes.split(/\r?\n/).map(text => text.trim()).filter(Boolean) },
           inStock,
+          stockCount,
           daituCode: p.daitu_code,
+          shop16688GoodsNo: p.shop16688_goods_no || "",
+          shop16688PayUrl: resolveShop16688PayUrl(p),
         };
       });
     if (plans.length === 0) return null;

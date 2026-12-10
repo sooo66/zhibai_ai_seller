@@ -6,8 +6,11 @@ export type CatalogRow = {
   name: string;
   summary: string;
   description: string;
+  cost_cny: number;
   price_cny: number;
   daitu_code: string;
+  daitu_race?: string;
+  shop16688_goods_no?: string;
   fulfill_type: FulfillType;
   channel_tag: string;
   account_warning: string;
@@ -74,69 +77,102 @@ const GPT_PRO_IOS_DESC = (tier: "10X" | "20X" | "50X") => `🧡GPT ${tier} PRO �
 
 ✅已有Plus 或者 Pro 都可覆盖，重置到期时间`;
 
-const GPT_PRO_50X_CHILE_DESC = `GPT PRO 50X｜CL 充值1个月
-不限地区 · 卡密自助充值 · 非成品账号
+const buildChatGptCardDesc = (opts: {
+  title: string;
+  subtitle: string;
+  accountEligibility: string[];
+  extraNotes?: string[];
+}) => `${opts.title}
+${opts.subtitle}
 
-✅ 适用账号
-适用于当前没有任何订阅的普通 ChatGPT 账号，无 GO、PLUS、PRO 等订阅，没有地区限制。
+🔍 下单前必看｜免费检测账号状态（无需卡密）
+下单前可先打开兑换站 https://icdk.cc/ ，点击顶部「账号查询」→ 选择 ChatGPT，按页面内「获取 Session」指引粘贴账号 Session JSON 并点击「查询账号与订阅」，即可免费查看当前订阅状态、到期时间、欠费情况及是否可开通，确认无误后再下单。
+（此检测免费且不消耗卡密，查询后页面会自动清除凭据；Session 属于敏感登录信息，切勿在截图或工单中公开泄露。）
 
-⚠️ 手机订阅用户请注意
-如曾通过 iOS、Google Pay 等手机渠道订阅，需在原订阅到期后等待 2–3 天再充值。
+✅ 适用账号与充值前提
+${opts.accountEligibility.map((line) => `• ${line}`).join("\n")}
 
-📦 购买与充值
-下单后获得卡密 + 充值地址，按页面指引自助充值。
-提交前核对账号，处理中请勿重复提交。
+📦 购买后获得与自助兑换流程
+• 付款成功后，系统自动发放完整订阅卡密及兑换网址（https://icdk.cc/）。
+• 打开 https://icdk.cc/ 「卡密兑换」，第 1 步粘贴卡密自动识别套餐；第 2 步粘贴账号 Session，可先点击「先查一下这个账号」复核可开通状态（不扣款、不建单），确认后点击「确认兑换」（账单抬头可选填）。
+• 提交后请勿重复提交；凭同一张完整卡密或任务号，可在「查订单」（https://icdk.cc/）实时查看兑换进度，充值成功后按页面指引下载官方 Stripe 原始账单。${
+  opts.extraNotes?.length
+    ? `\n\n📌 特别提示\n${opts.extraNotes.map((line) => `• ${line}`).join("\n")}`
+    : ""
+}
 
-🛡️ 质保说明
-订阅期间如掉订阅，经核实后扣除已使用天数费用，退还剩余天数对应金额。正常到期、额度用尽不属于掉订阅。
+🛡️ 售后与风险说明
+• 数字商品属性：充值卡密属于一次性数字凭据，发货后不支持无理由退款或换货，请务必先在 https://icdk.cc/ 完成账号状态检测后再购买。
+• 出卡与充值异常处理：如遇已付款未正常出卡，或按指引提交充值后出现系统报错/未到账，请保留订单号与脱敏报错截图（遮盖完整卡密与账号敏感凭据）联系客服 support@magfieldai.top 核实处理。
+• 风控与封号说明：OpenAI 对账号注册环境、历史记录、登录 IP 质量、账号共享、异常或违规使用行为存在严格风控机制。充值完成后的订阅稳定性受官方平台策略与账号自身状态影响，因账号封禁、停用、限制、违规使用、主动取消订阅或官方规则调整产生的问题不在售后范围内，不提供解封服务或退款。
+• 下单即视为已完整阅读、理解并同意以上全部说明。`;
 
-⚠️ 封号不质保
-账号封禁、停用不在质保范围内，不提供解封服务。请勿进行违规或异常操作。
-妥善保管卡密；充值异常请提供订单号及报错截图联系客服，请勿在截图中暴露密码或完整卡密。`;
+const GPT_GO_EG_DESC = buildChatGptCardDesc({
+  title: "CHATGPT GO · 埃及区自助充值卡密",
+  subtitle: "轻量日常订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "适用于可正常登录、当前无冲突生效订阅的个人 ChatGPT 账号（建议优先使用 Gmail 等常规邮箱注册账号）。",
+    "已有生效订阅的账号请等待订阅彻底到期恢复 Free 状态后再提交（关闭自动续费不等于订阅已到期）。",
+    "如曾通过 iOS / Google Pay 等手机端订阅，建议在原订阅完全到期后等待 2–3 天，并先在 https://icdk.cc/ 检测账号状态后再充。",
+  ],
+});
 
-const GPT_PLUS_PH_DESC = `🧡官方正规充值（非零元购），无需上号自己拿着卡密去自助充值网站充值！
-🧡禁止充值微软邮箱注册，低价充值过的账号不能使用，领取过官方0元会员的账号不能使用！
-🧡续费充值有概率充值不上，能接受重新注册账号充值的再拍，接受不了换号的别拍！
-🧡续费需要等账号变成 Free 后才可以充值，提前充值有充值不成功的风险，充值不成功可以注册新的账号充值，或者等1-3天后重新提交充值，卡密永久可以使用不过期，卡密售出不退不换！
-🧡质保30天不掉订阅，掉订阅按天退差价，封号99%的原因是由于帐号本身的问题，无售后
-🧡常见封号原因：批量注册的帐号、帐号共享、频繁更换使用ip、问一些敏感问题、翻译敏感话术等，都会造成封号`;
+const GPT_PLUS_HALF_PH_DESC = buildChatGptCardDesc({
+  title: "CHATGPT PLUS 半价 · 菲律宾区自助充值卡密",
+  subtitle: "半价资格专享订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "账号必须已具备官方 Plus 半价资格！请务必先前往 https://icdk.cc/ 「账号查询」检测账号是否拥有半价资格后再下单。",
+    "当前半价通道风控较严，即使账号已通过半价资格核验，提交充值后仍存在失败风险，请确认可接受该风险后再拍。",
+    "如检测结果显示原账号没有半价资格，请直接选购本站正价 ChatGPT Plus 套餐，切勿强行购买半价卡密。",
+    "仅限当前无生效付费订阅的账号（关闭自动续费不等于已到期），且建议优先使用常规邮箱注册的正常账号。",
+  ],
+  extraNotes: [
+    "请勿向未具备半价资格的账号提交本卡密，因账号不符合半价条件导致的充值失败无法退款。",
+  ],
+});
 
-const GPT_PRO_20X_PH_DESC = `ChatGPT Pro 月卡充值说明
+const GPT_PLUS_PH_DESC = buildChatGptCardDesc({
+  title: "CHATGPT PLUS · 菲律宾区自助充值卡密",
+  subtitle: "日常与进阶正价订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "适用于当前无生效订阅（Free 状态）的个人 ChatGPT 账号，关闭自动续费不等于订阅已到期。",
+    "强烈建议使用 Gmail 等稳定邮箱注册的账号；微软/Outlook 邮箱、历史低价异常充值号或领取过官方 0 元试用/异常活动的账号容易触发官方拦截，请务必先在 https://icdk.cc/ 检测账号状态。",
+    "续费老号存在官方风控拒充的概率；如曾通过手机端（iOS / Google Pay）订阅，建议到期后等待 1–3 天再检测并充值。",
+  ],
+});
 
-📦 购买后发货内容
-购买成功后，您将收到一张 充值卡密。请妥善保存卡密，后续需要凭卡密进入充值站点提交订单。
+const GPT_PRO_100_CHILE_DESC = buildChatGptCardDesc({
+  title: "CHATGPT PRO 100 · 智利区自助充值卡密",
+  subtitle: "Pro 100 档订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "适用于当前无任何生效订阅（无 Go / Plus / Pro）的个人 ChatGPT 账号，不限账号地区。",
+    "请务必在下单前先到 https://icdk.cc/ 「账号查询」检测当前账号状态，确认无订阅冲突或异常限制后再下单。",
+    "如曾通过 iOS / Google Pay 等手机渠道订阅，需在原订阅彻底到期后等待 2–3 天再检测充值。",
+  ],
+});
 
-🚀 使用流程
-• 购买商品后，复制系统发货的卡密。
-• 打开订单中附带的充值站点。
-• 在充值页面输入卡密，并按页面提示填写 ChatGPT 账号信息。
-• 提交后系统会按订单队列自动处理。
-• 可在充值站点的进度查询页面查看处理结果。
+const GPT_PRO_200_PH_DESC = buildChatGptCardDesc({
+  title: "CHATGPT PRO 200 · 菲律宾区自助充值卡密",
+  subtitle: "Pro 200 档订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "适用于当前无生效订阅的个人 ChatGPT 账号；续费账号建议在原订阅彻底到期 3 天后再检测并充值。",
+    "请务必先在 https://icdk.cc/ 「账号查询」核实账号可充状态，并确认账号可正常登录、无异常风控限制后再下单。",
+    "如曾通过手机端订阅或存在账单异常/历史风控，可能导致充值失败，请确认核验通过后再提交。",
+  ],
+});
 
-📝 提交时需要准备
-• ChatGPT 登录邮箱
-• 页面要求提交的 Token、Cookie 或其他充值凭证
-• 确保账号可以正常登录，且信息填写正确
-
-✅ 服务说明
-• 自助提交：无需私聊发送资料，按页面提示操作即可。
-• 顺序处理：系统会根据订单队列依次处理充值任务。
-• 安全清理：订单完成后，系统会自动清理敏感凭证。
-• 状态可查：提交后可在充值站点查询处理进度。
-• 售后支持：如遇异常，可联系客服协助核查。
-
-⚠️ 注意事项
-• 充值成功后，正价订阅消费原则上不支持退款。
-• 账号异常、Token 失效、Cookie 过期、信息填写错误，可能导致充值失败或处理变慢。
-• 因账号违规、风控、封禁、KYC 验证、手机号绑定异常等问题导致无法使用，需客户自行处理。
-• 因客户主动取消订阅、账号异常、违反平台规则导致的问题，不支持退款。
-• 如出现掉订阅、官方账单异常或官方风控问题，需客户自行联系 OpenAI / ChatGPT 官方客服处理。
-• 如官方实际退款到账，我们将扣除 20% 处理费后退还剩余金额。
-
-📌 下单提醒
-🧡请在购买前确认 ChatGPT 账号可以正常登录，并仔细阅读本商品说明。购买后请及时使用卡密前往充值站点提交信息，提交后请勿频繁重复提交。下单即代表您已了解并接受本商品规则。
-🧡续费充值有概率充值不上，能接受重新注册账号充值的再拍，接受不了换号的别拍！
-🧡续费需要等账号彻底到期3天后才可以充值，提前充值有充值不成功的风险，充值不成功可以注册新的账号充值，或者等3天后重新提交充值，卡密请勿长囤，7天内使用掉，卡密售出不退不换！`;
+const GPT_PRO_500_CHILE_DESC = buildChatGptCardDesc({
+  title: "CHATGPT PRO 500 · 智利区自助充值卡密",
+  subtitle: "Pro 500 档订阅 · 自动发卡 · 充至本人原号 · 非成品账号",
+  accountEligibility: [
+    "适用于当前没有任何生效订阅（无 Go / Plus / Pro）的普通 ChatGPT 账号，不限账号地区。",
+    "如曾通过 iOS / Google Pay 等手机渠道订阅，需在原订阅完全到期后等待 2–3 天，并先到 https://icdk.cc/ 检测账号状态后再下单。",
+    "请确认账号可正常登录、无历史账单逾期或异常限制后再提交。",
+  ],
+  extraNotes: [
+    "Pro 500 为高额档位订阅，提交充值后需等待原单专卡资金就绪，处理时间可能略长，请通过 https://icdk.cc/#progress 跟踪进度，切勿重复提交。",
+  ],
+});
 
 const CODEX_POINTS_DESC = `Codex 点数额度
 
@@ -155,37 +191,41 @@ GPT Free 免费账号无法购买或添加额度，请勿下单。请先确认�
 
 温馨提示：卡密属于数字商品，请妥善保管，勿向他人泄露。提交兑换前请再次核对账号信息和所选规格。`;
 
-const GROK_PLUS_DESC = `GROK PLUS · 卡密自助充值
-Grok Plus 新版订阅卡付 · 美区卡付渠道 · 充值至您自己的账号 · 不含 Bot
+const GROK_PLUS_DESC = `GROK PLUS · 月付自助充值卡密
+Grok Plus 月付订阅 · 自动发卡 · 充至本人原号 · 非成品账号
 
-⚠️ 购买前请确认：账号必须为 Free 状态
-请使用没有任何有效订阅的 Grok Free 账号充值。已有订阅、仍在订阅有效期内的账号，请勿直接提交。
-关闭自动续费不等于订阅已到期，请以账号内实际显示的订阅状态为准。
+⚠️ 购买前必看：已有蓝 V 订阅须等完全到期
+• 已有 X（Twitter）蓝 V 订阅的账号，必须等原订阅完全到期恢复免费状态后才能充值。
+• 即使已取消自动续费，只要订阅仍在有效期内，就无法充值，请以账号内实际显示的订阅状态为准。
 
-📦 商品说明
-• 本商品为 Grok Plus 新版订阅充值服务，不是成品账号。
-• 下单后获取充值卡密，前往指定页面按指引自助充值（https://aiee.fun）。
-• 使用美区卡付渠道，订阅周期以您购买的商品规格为准。
-• 本商品不包含 Grok Bot，请确认需求后购买。
-• 账号需能够正常登录、正常使用，并符合平台对账号及所在地区的要求。
+📦 购买与使用流程
+• 付款成功后系统自动发放一张 Grok Plus 月付卡密及对应操作指引。
+• 请由账号本人根据订单中附带的指引完成账号授权、预检和确认提交。
+• 提交后请以原单查询结果为准；如遇异常或结果未明，切勿重复提交，请凭本站订单号联系客服 support@magfieldai.top 核查。
 
-✨ 订阅与使用说明
-Grok 可用于 AI 对话、写作辅助、信息分析及创意内容探索。语音、图片和视频等功能的具体开放情况，请以您账号中的 Plus 套餐页面为准。
-请注意：本商品不承诺无限使用额度，也不包含额外 API 充值余额。可用模型、功能、额度及刷新规则以官方实际提供为准；达到使用限额不等于订阅失效。
+🛡️ 售后与风险说明
+• 数字卡密一经发出不支持无理由退款，下单前请务必确认账号当前无生效蓝 V 订阅。
+• 可用功能与额度以官方实际提供为准，不承诺无限额度，也不包含额外 API 余额。
+• 因账号风控、封禁、停用、地区/资格限制、违规操作或主动取消订阅导致的异常不在售后范围内，不提供解封服务或退款。
+• 下单即视为已完整阅读并同意以上说明。`;
 
-🛡️ 订阅质保
-在所购订阅有效期内，如出现订阅异常失效或掉订阅，请携带订单号及订阅状态截图联系客服，核实后按店铺质保规则处理。
-正常到期、额度用尽、平台限频或官方功能调整，不属于掉订阅。
+const GROK_PREMIUM_DESC = `GROK PREMIUM · 月付自助充值卡密
+Grok Premium 月付订阅 · 自动发卡 · 充至本人原号 · 非成品账号
 
-⚠️ 封号及账号问题不质保
-账号被封禁、停用、限制使用等情况不在质保范围内，不提供解封服务。
-因账号资料丢失、账号被盗、违规操作或账号自身权限问题导致无法使用，不属于订阅质保。请遵守平台规则，勿共享敏感资料或进行异常操作。
+⚠️ 购买前必看：已有蓝 V 订阅须等完全到期
+• 已有 X（Twitter）蓝 V 订阅的账号，必须等原订阅完全到期恢复免费状态后才能充值。
+• 即使已取消自动续费，只要订阅仍在有效期内，就无法充值，请以账号内实际显示的订阅状态为准。
 
-💡 温馨提示
-• 美区卡付指充值渠道，不代表可以绕过平台地区或账号限制。
-• 提交前务必核对账号，不要将卡密用于不符合条件的账号。
-• 充值处理时间以页面实际进度为准，请勿反复提交。
-• 本服务为第三方充值服务，非官方授权销售；官方对第三方购买存在限制，请确认接受相关风险后下单。`;
+📦 购买与使用流程
+• 付款成功后系统自动发放一张 Grok Premium 月付卡密及对应操作指引。
+• 请由账号本人根据订单中附带的指引完成账号授权、预检和确认提交。
+• 提交后请以原单查询结果为准；如遇异常或结果未明，切勿重复提交，请凭本站订单号联系客服 support@magfieldai.top 核查。
+
+🛡️ 售后与风险说明
+• 数字卡密一经发出不支持无理由退款，下单前请务必确认账号当前无生效蓝 V 订阅。
+• 具体套餐权益与额度以官方实际到账与平台规则为准，不承诺无限使用额度，也不包含额外 API 费用。
+• 因账号风控、封禁、停用、地区/资格限制、违规操作或主动取消订阅导致的异常不在售后范围内，不提供解封服务或退款。
+• 下单即视为已完整阅读并同意以上说明。`;
 
 const GROK_TIER_DESC = (tier: "Premium" | "Super" | "Ultra") => `GROK ${tier.toUpperCase()} · 卡密自助充值
 Grok ${tier} 新版订阅卡付 · 美区卡付渠道 · 充值至您自己的账号
@@ -256,6 +296,30 @@ Gemini Ultra 成品账号 · 1个月 · 正规 iOS 充值渠道｜${tierLabel}
 const GEMINI_ACCOUNT_WARNING =
   "仅质保首次登录，不提供后续持续使用或订阅时长保障！本商品为成品号（非充值到您已有谷歌账号），首登后风控/封禁无售后。";
 
+const GEMINI_IOS_CARD_DESC = (tierLabel: string) => `GEMINI · iOS RECHARGE
+Gemini 月卡｜iOS 渠道卡密充值 · ${tierLabel}
+独享订阅 · iOS 渠道 · 非家庭组共享 · 不含账号
+
+⚠️ 已有会员禁止充值！无法升级覆盖！
+下单及提交前，请自行确认账号处于免费状态，无有效会员或试用订阅。
+已有会员请先联系客服确认处理方式。取消续费不代表订阅立即结束，请勿自行删除 Google One 服务来尝试恢复充值资格，以免影响现有权益。支持到期后再次充值；不支持在有效订阅上直接叠加或升级覆盖。
+
+💻 激活流程｜必须电脑端操作
+查看卡密附带的充值说明 → 前往充值中心 → 按教程安装获取 Token 的插件 → 获取账号 Token → 填入 Token 和卡密兑换。
+iOS 渠道通常快速到账，实际以处理结果为准。Token 属于敏感登录凭证，请核实插件来源与权限，勿公开分享。
+
+📋 账号与功能须知
+请提前检查账号能否正常登录，以及是否能使用 Antigravity（反重力）。
+如反重力提示地区不支持，可前往 Google 账号地区页面（https://policies.google.com/country-association-form）核实所属地区并按官方要求申请更正；更正不保证获批或开通功能。
+不承诺提供 Opus 5.5 或其他指定模型；无法使用指定模型、反重力或受限功能，不属于订阅质保范围。
+
+🛡️ 质保 30 天订阅
+质保期内异常掉订阅，请提供订单号及截图联系客服核实处理。
+封号不质保、不售后，介意请勿下单。`;
+
+const GEMINI_IOS_CARD_WARNING =
+  "已有会员禁止充值，无法升级覆盖（取消续费≠已到期，切勿删除 Google One）；必须电脑端操作安装插件提取 Token 兑换；质保 30 天订阅，封号无售后！";
+
 const GEMINI_ULTRA_TOPUP_DESC = `GEMINI ULTRA
 Gemini Ultra 代充值 · 1个月 · 正规 iOS 充值渠道｜200 美元档位
 
@@ -271,127 +335,186 @@ Gemini Ultra 代充值 · 1个月 · 正规 iOS 充值渠道｜200 美元档位
 • 自有账号代充相比成品号更稳妥，但谷歌风控不可控，自有账号同样无法保证完全避免平台风控或封禁。
 • 请遵守平台使用规则，避免异常操作或违规使用（如蒸馏等）。`;
 
-/** Canonical Magfield A/C catalog — upserted on boot. */
+/** Canonical Magfield A/C catalog — upserted on boot. Prices = round(Daitu 至尊代理价 × 1.15). */
 export const CATALOG_ROWS: CatalogRow[] = [
+  {
+    slug: "gpt-go-eg",
+    name: "ChatGPT Go · 埃及区",
+    summary: "轻量日常订阅，自动发放卡密；下单前请先到 icdk.cc「账号查询」检测账号状态。",
+    description: GPT_GO_EG_DESC,
+    cost_cny: 27.7,
+    price_cny: 34,
+    daitu_code: "chatgpt-go",
+    fulfill_type: "card",
+    channel_tag: "埃及区",
+    account_warning:
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态与充值资格；卡密售出不支持无理由退款，封号/风控无售后。",
+    visible: 1,
+    sort_order: 2,
+  },
+  {
+    slug: "gpt-plus-half-ph",
+    name: "ChatGPT Plus 半价 · 菲区",
+    summary: "仅限已具备 Plus 半价资格的账号，下单前务必先到 icdk.cc「账号查询」核验半价资格。",
+    description: GPT_PLUS_HALF_PH_DESC,
+    cost_cny: 57,
+    price_cny: 69,
+    daitu_code: "chatgpt-plus-half",
+    fulfill_type: "card",
+    channel_tag: "半价通道",
+    account_warning:
+      "下单前务必先前往 https://icdk.cc/ 「账号查询」检测是否具备半价资格！半价通道风控较严，核验通过仍可能失败；无资格请选购本站正价 Plus。",
+    visible: 1,
+    sort_order: 4,
+  },
   {
     slug: "gpt-plus-ios",
     name: "ChatGPT Plus · iOS 美区",
-    summary: "iOS 渠道自助卡密，支持覆盖充值至原号（推荐 Gmail 账号）。",
+    summary: "旧货源商品，已下架。",
     description: GPT_PLUS_IOS_DESC,
-    price_cny: 149,
+    cost_cny: 125,
+    price_cny: 144,
     daitu_code: "8C2F1E5A1F8D8118",
+    shop16688_goods_no: "G51809430",
     fulfill_type: "card",
     channel_tag: "",
-    account_warning:
-      "账号建议：强烈建议使用 Gmail 注册账号（亦可用 QQ/163），Outlook/微软邮箱稳定性较弱不建议优先使用；掉订阅按质保天数退款，封号无质保。",
-    visible: 1,
-    sort_order: 10,
+    account_warning: "",
+    visible: 0,
+    sort_order: 920,
   },
   {
     slug: "gpt-plus-annual-ios",
     name: "ChatGPT Plus · 年卡（iOS）",
-    summary: "12 个月 iOS 全自动充值卡密，质保订阅 12 个月。",
+    summary: "旧货源商品，已下架。",
     description: GPT_PLUS_ANNUAL_IOS_DESC,
-    price_cny: 1680,
+    cost_cny: 1450,
+    price_cny: 1668,
     daitu_code: "GPTPLUS-ANNUAL-IOS-20261002",
+    shop16688_goods_no: "G36518889",
     fulfill_type: "card",
     channel_tag: "",
+    account_warning: "",
+    visible: 0,
+    sort_order: 921,
+  },
+  {
+    slug: "gpt-pro-10x-chile",
+    name: "ChatGPT Pro 100 · 智利区",
+    summary: "ChatGPT Pro 100（智利区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
+    description: GPT_PRO_100_CHILE_DESC,
+    cost_cny: 585,
+    price_cny: 698,
+    daitu_code: "chatgpt-pro100",
+    fulfill_type: "card",
+    channel_tag: "智利区",
     account_warning:
-      "不可充账号：谷歌账单逾期、谷歌宽限期、卡付未取消、谷歌自动续费未取消、团队版、0元购账号均不可充，强行充值不到账需自行承担责任。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测账号状态，确认当前无生效订阅后再下单；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
-    sort_order: 15,
+    sort_order: 18,
   },
   {
     slug: "gpt-pro-10x-ios",
     name: "ChatGPT Pro 10x · iOS 美区",
-    summary: "iOS 美区全自动卡密即充即到，已有 Plus/Pro 均可覆盖充值。",
+    summary: "旧货源商品，已下架。",
     description: GPT_PRO_IOS_DESC("10X"),
-    price_cny: 759,
+    cost_cny: 655,
+    price_cny: 753,
     daitu_code: "F75FAA3508D63C46",
+    shop16688_goods_no: "G39079156",
     fulfill_type: "card",
     channel_tag: "",
-    account_warning:
-      "覆盖提示：已有 Plus 或 Pro 均可覆盖并重置到期时间；质保 30 天掉订阅按天退差价，封号无售后。",
-    visible: 1,
-    sort_order: 20,
+    account_warning: "",
+    visible: 0,
+    sort_order: 922,
   },
   {
     slug: "gpt-pro-20x-ios",
     name: "ChatGPT Pro 20x · iOS 美区",
-    summary: "iOS 美区全自动卡密即充即到，已有 Plus/Pro 均可覆盖充值。",
+    summary: "旧货源商品，已下架。",
     description: GPT_PRO_IOS_DESC("20X"),
-    price_cny: 1490,
+    cost_cny: 1300,
+    price_cny: 1495,
     daitu_code: "D88A649A5CC464F5",
+    shop16688_goods_no: "G27327946",
     fulfill_type: "card",
     channel_tag: "",
-    account_warning:
-      "覆盖提示：已有 Plus 或 Pro 均可覆盖并重置到期时间；质保 30 天掉订阅按天退差价，封号无售后。",
-    visible: 1,
-    sort_order: 30,
+    account_warning: "",
+    visible: 0,
+    sort_order: 923,
   },
   {
     slug: "gpt-pro-50x-ios",
     name: "ChatGPT Pro 50x · iOS 美区",
-    summary: "iOS 美区全自动卡密即充即到，已有 Plus/Pro 均可覆盖充值。",
+    summary: "旧货源商品，已下架。",
     description: GPT_PRO_IOS_DESC("50X"),
-    price_cny: 3490,
+    cost_cny: 3150,
+    price_cny: 3623,
     daitu_code: "2C3BD75F9CE2C758",
+    shop16688_goods_no: "G86802451",
     fulfill_type: "card",
     channel_tag: "",
-    account_warning:
-      "覆盖提示：已有 Plus 或 Pro 均可覆盖并重置到期时间；质保 30 天掉订阅按天退差价，封号无售后。",
-    visible: 1,
-    sort_order: 40,
+    account_warning: "",
+    visible: 0,
+    sort_order: 924,
   },
   {
     slug: "gpt-pro-50x-chile",
     name: "ChatGPT Pro 50x · 智利区",
-    summary: "不限地区自助卡密，仅限当前无任何订阅的普通账号充值。",
-    description: GPT_PRO_50X_CHILE_DESC,
-    price_cny: 3490,
-    daitu_code: "GPTPRO25X-CHILE-20260930",
+    summary: "ChatGPT Pro 500（智利区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
+    description: GPT_PRO_500_CHILE_DESC,
+    cost_cny: 2920,
+    price_cny: 3504,
+    daitu_code: "chatgpt-pro500",
+    shop16688_goods_no: "G56183572",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号条件：不限地区，但仅限当前无任何订阅（无 GO/PLUS/PRO）的普通号；曾用 iOS/Google Pay 订阅需到期后等 2–3 天再充。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测账号状态，确认无生效订阅；Pro 500 充值须等待原单专卡资金就绪；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
-    sort_order: 45,
+    sort_order: 38,
   },
   {
     slug: "gpt-plus-ph",
     name: "ChatGPT Plus · 菲区通道",
-    summary: "菲区特惠卡密自助充，卡密永久有效不退不换（禁微软邮箱/0元购号）。",
+    summary: "ChatGPT Plus（菲律宾区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
     description: GPT_PLUS_PH_DESC,
-    price_cny: 129,
-    daitu_code: "6D66FF49218BF45C",
+    cost_cny: 105,
+    price_cny: 126,
+    daitu_code: "chatgpt-plus",
+    shop16688_goods_no: "G34984790",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "严格限制：禁止微软邮箱、低价充过或领过 0 元会员的账号；续费需变 Free 后充（有概率充不上，能接受换新号再拍）；卡密售出不退不换。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态（推荐 Gmail 账号，须为无生效订阅状态）；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
-    sort_order: 50,
+    sort_order: 5,
   },
   {
     slug: "gpt-pro-20x-ph",
     name: "ChatGPT Pro 20x · 菲区通道",
-    summary: "菲区 Pro 卡密排队自助充（需提交邮箱+Token/Cookie，卡密 7 天内使用）。",
-    description: GPT_PRO_20X_PH_DESC,
-    price_cny: 1180,
-    daitu_code: "69526F78D0568841",
+    summary: "ChatGPT Pro 200（菲律宾区）自动发卡；下单前请先到 icdk.cc「账号查询」检测账号状态。",
+    description: GPT_PRO_200_PH_DESC,
+    cost_cny: 960,
+    price_cny: 1152,
+    daitu_code: "chatgpt-pro200",
+    shop16688_goods_no: "G54902132",
     fulfill_type: "card",
     channel_tag: "特惠通道",
     account_warning:
-      "特别售后规则：续费需彻底到期 3 天后再充，卡密 7 天内使用、售出不退不换；若掉订阅需自行联系 OpenAI 官方客服，官方实际退款到账后扣 20% 处理费退还剩余金额。",
+      "下单前请先前往 https://icdk.cc/ 「账号查询」检测您的账号状态（续费建议彻底到期 3 天后再充）；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
-    sort_order: 55,
+    sort_order: 28,
   },
   {
     slug: "codex-points",
     name: "Codex 点数额度",
-    summary: "按规格发放卡密至 aiee.fun 兑换额度（GPT Free 免费账号勿下）。",
+    summary: "按规格发放卡密兑换额度（GPT Free 免费账号勿下）。",
     description: CODEX_POINTS_DESC,
-    price_cny: 100,
+    cost_cny: 100,
+    price_cny: 115,
     daitu_code: "DRAFT6893152BA47870EF",
+    daitu_race: "250点数额度",
+    shop16688_goods_no: "G75372582",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -402,28 +525,32 @@ export const CATALOG_ROWS: CatalogRow[] = [
   {
     slug: "grok-plus",
     name: "Grok Plus · 美区蓝V",
-    summary: "美区卡付自助充至原号，仅限 Free 状态账号（不含 Grok Bot）。",
+    summary: "Grok Plus 月付自助充值卡密，已有蓝 V 订阅须等完全到期后再充。",
     description: GROK_PLUS_DESC,
-    price_cny: 68,
-    daitu_code: "0B96BC7C7F85809E",
+    cost_cny: 52,
+    price_cny: 63,
+    daitu_code: "grok-plus-monthly",
+    shop16688_goods_no: "G19167737",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号必须为 Free 状态（关闭自动续费不等于已到期），已有订阅请勿提交；本商品不含 Grok Bot，不承诺无限额度。",
+      "已有 X（Twitter）蓝 V 订阅的账号，须等订阅完全到期后才能充值（即使已取消自动续费，只要仍在有效期内也无法充值）。",
     visible: 1,
     sort_order: 70,
   },
   {
     slug: "grok-premium",
     name: "Grok Premium · 美区",
-    summary: "美区卡付原号自助充（含 Grok Bot/Cursor/X 权益，仅限 Free 账号）。",
-    description: GROK_TIER_DESC("Premium"),
-    price_cny: 268,
-    daitu_code: "C01878BB9126D760",
+    summary: "Grok Premium 月付自助充值卡密，已有蓝 V 订阅须等完全到期后再充。",
+    description: GROK_PREMIUM_DESC,
+    cost_cny: 190,
+    price_cny: 228,
+    daitu_code: "grok-premium-monthly",
+    shop16688_goods_no: "G92548557",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
-      "账号必须为 Free 状态（关闭自动续费不等于已到期）；Grok 与 Cursor 共享额度非无限使用，Cursor 权益不等同于独立 Cursor Pro。",
+      "已有 X（Twitter）蓝 V 订阅的账号，须等订阅完全到期后才能充值（即使已取消自动续费，只要仍在有效期内也无法充值）；卡密发出后不支持无理由退款，封号/风控无售后。",
     visible: 1,
     sort_order: 75,
   },
@@ -432,8 +559,10 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Grok Super · 美区",
     summary: "美区卡付原号自助充（含 Grok Bot/Cursor/X 权益，仅限 Free 账号）。",
     description: GROK_TIER_DESC("Super"),
-    price_cny: 838,
+    cost_cny: 745,
+    price_cny: 857,
     daitu_code: "9BFFB902156EC0F1",
+    shop16688_goods_no: "G65397095",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -446,8 +575,10 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Grok Ultra · 美区",
     summary: "美区卡付原号自助充（含 Grok Bot/Cursor/X 权益，仅限 Free 账号）。",
     description: GROK_TIER_DESC("Ultra"),
-    price_cny: 1680,
+    cost_cny: 1490,
+    price_cny: 1714,
     daitu_code: "96A0C324544B897E",
+    shop16688_goods_no: "G59848480",
     fulfill_type: "card",
     channel_tag: "",
     account_warning:
@@ -460,8 +591,10 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Claude Pro · 免K成品号",
     summary: "美区实体卡一卡一付免K独享成品号，24小时内交付（急单勿拍）。",
     description: CLAUDE_PRO_ACCOUNT_DESC,
-    price_cny: 288,
-    daitu_code: "21B2AC8107463979",
+    cost_cny: 270,
+    price_cny: 311,
+    daitu_code: "02CCF3BDF0874D38",
+    shop16688_goods_no: "G74068432",
     fulfill_type: "account",
     channel_tag: "",
     account_warning:
@@ -470,12 +603,59 @@ export const CATALOG_ROWS: CatalogRow[] = [
     sort_order: 90,
   },
   {
+    slug: "gemini-pro-ios",
+    name: "Gemini Pro · iOS 卡密",
+    summary: "iOS 渠道独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Pro"),
+    cost_cny: 130,
+    price_cny: 150,
+    daitu_code: "C467DBE3DA81F734",
+    shop16688_goods_no: "G98942458",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 91,
+  },
+  {
+    slug: "gemini-ultra-5x-ios",
+    name: "Gemini Ultra 5X · iOS 卡密",
+    summary: "iOS 渠道 Ultra 5X 独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Ultra 5X"),
+    cost_cny: 640,
+    price_cny: 736,
+    daitu_code: "D51391E9B630E25F",
+    shop16688_goods_no: "G73743690",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 93,
+  },
+  {
+    slug: "gemini-ultra-20x-ios",
+    name: "Gemini Ultra 20X · iOS 卡密",
+    summary: "iOS 渠道 Ultra 20X 独享原号自助卡密（非家庭组，仅限免费状态账号，需电脑端操作）。",
+    description: GEMINI_IOS_CARD_DESC("Gemini Ultra 20X"),
+    cost_cny: 1340,
+    price_cny: 1541,
+    daitu_code: "F76FD69C0F7788D1",
+    shop16688_goods_no: "G66093073",
+    fulfill_type: "card",
+    channel_tag: "",
+    account_warning: GEMINI_IOS_CARD_WARNING,
+    visible: 1,
+    sort_order: 95,
+  },
+  {
     slug: "gemini-ultra-5x-account",
     name: "Gemini Ultra 5X · 成品号",
     summary: "iOS 正规渠道 99.99 美元档成品号（交付账号/密码/辅邮/2FA）。",
     description: GEMINI_ULTRA_ACCOUNT_DESC("99.99 美元档位"),
-    price_cny: 548,
+    cost_cny: 480,
+    price_cny: 552,
     daitu_code: "8E7B67C254E14278",
+    shop16688_goods_no: "G62593572",
     fulfill_type: "account",
     channel_tag: "",
     account_warning: GEMINI_ACCOUNT_WARNING,
@@ -487,8 +667,10 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Gemini Ultra 20X · 成品号",
     summary: "iOS 正规渠道 200 美元档成品号（交付账号/密码/辅邮/2FA）。",
     description: GEMINI_ULTRA_ACCOUNT_DESC("200 美元档位"),
-    price_cny: 780,
+    cost_cny: 660,
+    price_cny: 759,
     daitu_code: "B9CFC5EAB8580343",
+    shop16688_goods_no: "G85146102",
     fulfill_type: "account",
     channel_tag: "",
     account_warning: GEMINI_ACCOUNT_WARNING,
@@ -500,7 +682,8 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Gemini Ultra 20X · 代充",
     summary: "正规 iOS 200 美元档人工代充至您自有谷歌账号（暂不上架，仅保留配置）。",
     description: GEMINI_ULTRA_TOPUP_DESC,
-    price_cny: 898,
+    cost_cny: 760,
+    price_cny: 874,
     daitu_code: "B7A1E6DC817933A8",
     fulfill_type: "manual",
     channel_tag: "",
@@ -515,6 +698,7 @@ export const CATALOG_ROWS: CatalogRow[] = [
     name: "Claude Pro · 直充月卡（下架）",
     summary: "旧码已失效，已下架。",
     description: "请改选 Claude Pro 成品号。",
+    cost_cny: 0,
     price_cny: 168,
     daitu_code: "307E565E19051098",
     fulfill_type: "card",
@@ -528,27 +712,44 @@ export const CATALOG_ROWS: CatalogRow[] = [
 export function upsertCatalog(database: Database.Database) {
   const insert = database.prepare(`
     INSERT INTO products (
-      slug, name, summary, description, price_cny, daitu_code,
-      fulfill_type, channel_tag, account_warning, visible, sort_order
+      slug, name, summary, description, cost_cny, price_cny, daitu_code, daitu_race,
+      shop16688_goods_no, fulfill_type, channel_tag, account_warning, visible, sort_order
     ) VALUES (
-      @slug, @name, @summary, @description, @price_cny, @daitu_code,
-      @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
+      @slug, @name, @summary, @description, @cost_cny, @price_cny, @daitu_code, @daitu_race,
+      @shop16688_goods_no, @fulfill_type, @channel_tag, @account_warning, @visible, @sort_order
     )
     ON CONFLICT(slug) DO UPDATE SET
-      name = excluded.name,
       summary = excluded.summary,
       description = excluded.description,
-      price_cny = excluded.price_cny,
+      cost_cny = excluded.cost_cny,
+      price_cny = CASE
+        WHEN products.price_cny < excluded.cost_cny THEN excluded.price_cny
+        ELSE products.price_cny
+      END,
       daitu_code = excluded.daitu_code,
+      daitu_race = excluded.daitu_race,
+      shop16688_goods_no = CASE
+        WHEN products.shop16688_goods_no = '' THEN excluded.shop16688_goods_no
+        ELSE products.shop16688_goods_no
+      END,
       fulfill_type = excluded.fulfill_type,
       channel_tag = excluded.channel_tag,
       account_warning = excluded.account_warning,
-      visible = excluded.visible,
+      visible = CASE
+        WHEN excluded.visible = 0 THEN 0
+        ELSE products.visible
+      END,
       sort_order = excluded.sort_order
   `);
 
   const tx = database.transaction(() => {
-    for (const row of CATALOG_ROWS) insert.run(row);
+    for (const row of CATALOG_ROWS) {
+      insert.run({
+        ...row,
+        daitu_race: row.daitu_race ?? "",
+        shop16688_goods_no: row.shop16688_goods_no ?? "",
+      });
+    }
   });
   tx();
 }

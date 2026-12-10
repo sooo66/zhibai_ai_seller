@@ -1,4 +1,5 @@
 import type { APIRoute } from "astro";
+import { storefrontCopyPatch } from "../../../lib/storefront-copy";
 import { z } from "zod";
 import { isAdminAuthed } from "../../../lib/admin-auth";
 import { listAllProducts, updateProduct } from "../../../lib/db";
@@ -23,8 +24,12 @@ const patchSchema = z.object({
   name: z.string().min(1).optional(),
   summary: z.string().optional(),
   description: z.string().optional(),
+  cost_cny: z.number().nonnegative().optional(),
   price_cny: z.number().positive().optional(),
+  shop16688_goods_no: z.string().optional(),
+  shop16688_url: z.string().optional(),
   visible: z.boolean().optional(),
+  storefrontCopy: storefrontCopyPatch.optional(),
 });
 
 export const PATCH: APIRoute = async ({ request, cookies }) => {

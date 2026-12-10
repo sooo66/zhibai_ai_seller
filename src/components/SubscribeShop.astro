@@ -1,19 +1,31 @@
 ---
 import { getSessionUser } from "../lib/auth";
 import { listVisibleProducts } from "../lib/db";
+import { isDaituDryRun } from "../lib/daitu";
 import { getDaituSyncSnapshot } from "../lib/daitu-stock";
+import { devToolsEnabled } from "../lib/env";
+import { getUsdtConfig } from "../lib/payment";
 import { groupProductsByFamily } from "../lib/product-families";
+import { isAlipay16688Enabled } from "../lib/shop16688";
 import BrandIcon from "./BrandIcon.astro";
 
 const products = listVisibleProducts();
 const daituSnap = await getDaituSyncSnapshot();
+const isFreshSync = Boolean(daituSnap.syncedAt && Date.now() - daituSnap.syncedAt <= 120_000);
 const families = groupProductsByFamily(
   products,
-  daituSnap.stockByCode,
+  isFreshSync ? daituSnap.stockByCode : null,
   daituSnap.descriptionByCode,
+  isFreshSync ? daituSnap.itemByCode : null,
 );
 const sessionUser = getSessionUser(Astro.cookies);
-const familiesJson = JSON.stringify(families);
+const alipayEnabled = isAlipay16688Enabled();
+const usdt = getUsdtConfig();
+const allowDevTools = devToolsEnabled();
+const familiesJson = JSON.stringify(families.map((family) => ({
+  ...family,
+  plans: family.plans.map(({ daituCode, description, ...plan }) => plan),
+})));
 const firstSelectable =
   families.find((f) => f.plans.some((p) => p.inStock))?.id ?? families[0]?.id ?? "";
 ---
@@ -24,6 +36,9 @@ const firstSelectable =
   data-testid="subscribe-shop"
   data-families={familiesJson}
   data-user-email={sessionUser?.email || ""}
+  data-alipay-enabled={alipayEnabled ? "1" : "0"}
+  data-usdt-label={usdt.shortLabel}
+  data-stock-simulated={isDaituDryRun() ? "1" : undefined}
 >
   {
     families.length === 0 ? (
@@ -34,7 +49,7 @@ const firstSelectable =
       <>
         <div class="section-bar">
           <span class="section-label">选择订阅服务</span>
-          <span class="section-meta">点击品牌切换规格与购前说明 · 实时同步库存</span>
+
         </div>
 
         <div class="family-grid">
@@ -48,12 +63,12 @@ const firstSelectable =
               data-family-id={f.id}
               data-testid={`family-${f.id}`}
               aria-pressed={f.id === firstSelectable ? "true" : "false"}
-              aria-label={`${f.vendor} ${f.productLabel}${!f.inStock ? "（已售罄）" : ""}`}
+              aria-label={`${f.vendor} ${f.productLabel}${!f.inStock ? (f.plans.some(p => p.stockCount === null) ? "（库存待确认）" : "（已售罄）") : ""}`}
             >
               <div class="family-card-top">
                 <BrandIcon id={f.id} size={22} />
                 {!f.inStock ? (
-                  <span class="oos-badge">已售罄</span>
+                  <span class="oos-badge">{f.plans.some(p => p.stockCount === null) ? "库存待确认" : "已售罄"}</span>
                 ) : (
                   <span class="select-dot" aria-hidden="true">
                     <svg viewBox="0 0 12 12" width="10" height="10" fill="none">
@@ -79,7 +94,7 @@ const firstSelectable =
           ))}
         </div>
 
-        <!-- Integrated Equal-Height Plan Details, Pre-purchase Notice & Checkout Panel -->
+        <!-- Plan Details, Pre-purchase Notice & Checkout Panel -->
         <aside
           class="workbench"
           data-testid="checkout-bar"
@@ -91,6 +106,7 @@ const firstSelectable =
                 <div class="plan-heading-row">
                   <h2 class="checkout-title tabular" data-testid="checkout-title">—</h2>
                   <span class="type-badge" data-testid="plan-type-badge">卡密直充</span>
+                  <span class="stock-badge tabular" data-testid="plan-stock-badge" hidden></span>
                 </div>
                 <p class="checkout-hint" data-testid="checkout-hint">
                   付款后发放卡密 · 自助充到你自己的账号
@@ -131,8 +147,6 @@ const firstSelectable =
                 </div>
               </dl>
 
-              <p class="account-warning" data-testid="account-warning" hidden></p>
-
               <button
                 type="button"
                 class="policy-red-alert"
@@ -148,12 +162,63 @@ const firstSelectable =
             <div class="checkout-card">
               <div class="checkout-card-head">
                 <span class="sub-label">订单结算</span>
-                <span class="pay-method-tag">USDT · TRC-20</span>
               </div>
 
               <div class="order-summary-strip">
                 <span class="summary-plan" data-testid="summary-plan-name">—</span>
-                <strong class="summary-price tabular" data-testid="summary-plan-price">—</strong>
+                <strong class="summary-price tabular" data-testid="summary-plan-price" hidden={!alipayEnabled}>—</strong>
+                <span class="summary-terms" id="payment-terms"></span>
+              </div>
+
+              <div class="pay-channel-group" role="group" aria-label="选择支付方式" data-testid="pay-channel-group">
+                {alipayEnabled ? (
+                  <button
+                    type="button"
+                    class="pay-channel-btn active"
+                    data-channel="alipay_16688"
+                    data-testid="pay-channel-alipay"
+                    aria-pressed="true"
+                  >
+                    <span class="channel-icon cny" aria-hidden="true">
+                      <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
+                        <path
+                          d="M6.2 4.5 10 9.6l3.8-5.1M6 10.6h8M6 13.4h8M10 9.6v6.2"
+                          stroke="currentColor"
+                          stroke-width="1.75"
+                          stroke-linecap="round"
+                          stroke-linejoin="round"
+                        />
+                      </svg>
+                    </span>
+                    <span class="channel-text">
+                      <strong>支付宝 / 微信</strong>
+                      <small>人民币扫码</small>
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  class:list={["pay-channel-btn", { active: !alipayEnabled }]}
+                  data-channel="usdt_trc20"
+                  data-testid="pay-channel-usdt"
+                  aria-pressed={!alipayEnabled ? "true" : "false"}
+                >
+                  <span class="channel-icon usdt" aria-hidden="true">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none">
+                      <path
+                        d="M5 5.2h10M10 5.2v10.2M5.5 9.8c0 1.25 2.02 2.2 4.5 2.2s4.5-.95 4.5-2.2"
+                        stroke="currentColor"
+                        stroke-width="1.75"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                      />
+                    </svg>
+                  </span>
+                  <span class="channel-text">
+                    <strong>USDT</strong>
+                    <small>{usdt.channelSubtitle}</small>
+                  </span>
+                </button>
               </div>
 
               <form class="checkout-form" id="checkout-form" data-testid="checkout-form">
@@ -183,7 +248,7 @@ const firstSelectable =
                       {sessionUser?.email || ""}
                     </div>
                     <p class="verified-desc">
-                      订单与卡密将自动归档至该邮箱的「历史订单」，当前设备 90 天内无需重复验证。
+                      使用此邮箱查看历史订单。
                     </p>
                   </div>
 
@@ -197,7 +262,7 @@ const firstSelectable =
                     <div class="field">
                       <div class="field-label-row">
                         <label for="checkout-email">验证邮箱</label>
-                        <span class="field-hint">用于接收发货备份与历史查单</span>
+                        <span class="field-hint">用于查询订单</span>
                       </div>
                       <input
                         id="checkout-email"
@@ -273,6 +338,17 @@ const firstSelectable =
                     </div>
 
                     <p class="otp-status" id="otp-status" hidden data-testid="otp-status"></p>
+
+                    {allowDevTools ? (
+                      <button
+                        type="button"
+                        class="dev-login-btn"
+                        id="dev-login-btn"
+                        data-testid="dev-login-btn"
+                      >
+                        开发调试：一键免验登录（dev@magfieldai.top）
+                      </button>
+                    ) : null}
                   </div>
 
                   <p class="checkout-error" id="checkout-error" hidden data-testid="checkout-error"></p>
@@ -288,7 +364,7 @@ const firstSelectable =
                   </button>
 
                   <p class="consent-note">
-                    点击继续即代表已阅读并同意左侧该方案的购前须知与售后政策。
+                    继续即同意该套餐的售后政策。
                   </p>
                 </div>
               </form>
@@ -297,19 +373,16 @@ const firstSelectable =
         </aside>
 
         <!-- Full Policy Slide-over Modal -->
-        <div
+        <dialog
           class="policy-backdrop"
           id="policy-modal"
-          hidden
-          role="dialog"
-          aria-modal="true"
           aria-labelledby="policy-modal-title"
           data-testid="policy-modal"
         >
           <div class="policy-sheet">
             <div class="policy-sheet-head">
               <div>
-                <p class="policy-kicker">购前说明与售后政策</p>
+
                 <h3 id="policy-modal-title" data-testid="policy-modal-title">—</h3>
               </div>
               <button
@@ -322,12 +395,11 @@ const firstSelectable =
               </button>
             </div>
             <div class="policy-sheet-body">
-              <div class="policy-warning-box" id="policy-modal-warning" hidden></div>
               <div class="policy-section-label" id="policy-modal-official-label" hidden>
                 完整商品说明与售后政策
               </div>
               <div class="policy-official-box" id="policy-modal-official" hidden></div>
-              <div class="policy-section-label">平台交易与客服说明</div>
+
               <ul class="policy-list" id="policy-modal-list"></ul>
             </div>
             <div class="policy-sheet-foot">
@@ -336,7 +408,7 @@ const firstSelectable =
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       </>
     )
   }
@@ -363,9 +435,9 @@ const firstSelectable =
     periodHint: string;
     fulfillType: "card" | "account" | "manual";
     channelTag: string;
-    accountWarning: string;
     notice: PlanNotice;
     inStock: boolean;
+    stockCount: number | null;
   };
 
   type ProductFamily = {
@@ -381,6 +453,7 @@ const firstSelectable =
   const bar = document.querySelector<HTMLElement>("[data-testid='checkout-bar']");
   if (!shop || !bar) throw new Error("subscribe shop missing");
 
+  const usdtLabel = shop.dataset.usdtLabel || "USDT";
   const families = JSON.parse(shop.dataset.families || "[]") as ProductFamily[];
   if (families.length > 0) {
     const first =
@@ -389,16 +462,24 @@ const firstSelectable =
     let selectedProductId =
       first.plans.find((p) => p.inStock)?.id ?? first.plans[0]?.id ?? 0;
     let signedInEmail: string | null = shop.dataset.userEmail?.trim() || null;
+    let selectedChannel: "alipay_16688" | "usdt_trc20" =
+      shop.dataset.alipayEnabled === "1" ? "alipay_16688" : "usdt_trc20";
+
+    const paymentTerms = document.getElementById("payment-terms");
+    const channelBtns = Array.from(
+      bar.querySelectorAll<HTMLButtonElement>("[data-channel]"),
+    );
 
     const titleEl = bar.querySelector<HTMLElement>("[data-testid='checkout-title']");
     const typeBadgeEl = bar.querySelector<HTMLElement>("[data-testid='plan-type-badge']");
+    const simulatedStock = shop.dataset.stockSimulated === "1";
+    const stockBadgeEl = bar.querySelector<HTMLElement>("[data-testid='plan-stock-badge']");
     const hintEl = bar.querySelector<HTMLElement>("[data-testid='checkout-hint']");
     const summaryNameEl = bar.querySelector<HTMLElement>("[data-testid='summary-plan-name']");
     const summaryPriceEl = bar.querySelector<HTMLElement>("[data-testid='summary-plan-price']");
     const deliveryEl = bar.querySelector<HTMLElement>("[data-testid='notice-delivery']");
     const reqEl = bar.querySelector<HTMLElement>("[data-testid='notice-requirement']");
     const warrantyEl = bar.querySelector<HTMLElement>("[data-testid='notice-warranty']");
-    const warnEl = bar.querySelector<HTMLElement>("[data-testid='account-warning']");
     const pillsEl = bar.querySelector<HTMLElement>("[data-testid='plan-pills']");
     const form = bar.querySelector<HTMLFormElement>("#checkout-form");
     const errorEl = bar.querySelector<HTMLElement>("#checkout-error");
@@ -415,6 +496,7 @@ const firstSelectable =
     const captchaRefreshBtn = document.getElementById("checkout-captcha-refresh");
     const otpInput = document.getElementById("checkout-otp") as HTMLInputElement | null;
     const sendOtpBtn = document.getElementById("send-otp-btn") as HTMLButtonElement | null;
+    const devLoginBtn = document.getElementById("dev-login-btn") as HTMLButtonElement | null;
     const otpStatusEl = document.getElementById("otp-status");
 
     let captchaId = "";
@@ -426,7 +508,7 @@ const firstSelectable =
         if (!res.ok) return;
         const data = await res.json();
         captchaId = data.captchaId || "";
-        if (data.svgDataUrl) captchaImg.src = data.svgDataUrl;
+        if (data.imageDataUrl) captchaImg.src = data.imageDataUrl;
         if (captchaInput) captchaInput.value = "";
       } catch {
         /* ignore */
@@ -442,9 +524,8 @@ const firstSelectable =
     );
 
     // Policy modal controls
-    const modal = document.getElementById("policy-modal");
+    const modal = document.querySelector<HTMLDialogElement>("#policy-modal");
     const modalTitle = document.getElementById("policy-modal-title");
-    const modalWarn = document.getElementById("policy-modal-warning");
     const modalOfficialLabel = document.getElementById("policy-modal-official-label");
     const modalOfficial = document.getElementById("policy-modal-official");
     const modalList = document.getElementById("policy-modal-list");
@@ -469,13 +550,67 @@ const firstSelectable =
       const plan = currentPlan();
       if (!submitBtn || !plan) return;
       submitBtn.disabled = !plan.inStock;
-      if (!plan.inStock) {
-        submitBtn.textContent = "当前规格已售罄";
-      } else if (signedInEmail) {
-        submitBtn.textContent = `继续前往支付 · ¥${plan.priceCny}`;
-      } else {
-        submitBtn.textContent = `验证邮箱并前往支付 · ¥${plan.priceCny}`;
+      const alipay = selectedChannel === "alipay_16688";
+      submitBtn.textContent = !plan.inStock
+        ? (plan.stockCount === 0 ? "已售罄" : "库存待确认")
+        : signedInEmail ? "继续付款" : "验证邮箱并继续";
+      if (summaryPriceEl) {
+        summaryPriceEl.hidden = !alipay;
+        summaryPriceEl.textContent = alipay ? `¥${plan.priceCny}` : "";
       }
+      if (paymentTerms) {
+        paymentTerms.textContent = alipay
+          ? "支付宝 / 微信 · 人民币扫码"
+          : `${usdtLabel} · 以付款页金额为准`;
+      }
+    }
+
+    devLoginBtn?.addEventListener("click", async () => {
+      if (errorEl) errorEl.hidden = true;
+      devLoginBtn.disabled = true;
+      devLoginBtn.textContent = "正在登录测试账号…";
+      try {
+        const res = await fetch("/api/dev/dev-login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          if (errorEl) {
+            errorEl.textContent = data.error || "开发登录失败";
+            errorEl.hidden = false;
+          }
+          return;
+        }
+        signedInEmail = data.user?.email || "dev@magfieldai.top";
+        renderAuthState();
+        window.dispatchEvent(
+          new CustomEvent("mf:auth-changed", { detail: { email: signedInEmail } }),
+        );
+      } catch {
+        if (errorEl) {
+          errorEl.textContent = "网络异常";
+          errorEl.hidden = false;
+        }
+      } finally {
+        devLoginBtn.disabled = false;
+        devLoginBtn.textContent = "开发调试：一键免验登录（dev@magfieldai.top）";
+      }
+    });
+
+    for (const btn of channelBtns) {
+      btn.addEventListener("click", () => {
+        const ch = btn.dataset.channel;
+        if (ch !== "alipay_16688" && ch !== "usdt_trc20") return;
+        selectedChannel = ch;
+        for (const other of channelBtns) {
+          const on = other.dataset.channel === ch;
+          other.classList.toggle("active", on);
+          other.setAttribute("aria-pressed", on ? "true" : "false");
+        }
+        updateSubmitButton();
+      });
     }
 
     function renderAuthState() {
@@ -613,11 +748,10 @@ const firstSelectable =
       const priceDisplay = `¥${plan.priceCny}${plan.periodHint ? " " + plan.periodHint : ""}`;
       titleEl.textContent = `${planDisplay} · ${priceDisplay}`;
       if (summaryNameEl) summaryNameEl.textContent = planDisplay;
-      if (summaryPriceEl) summaryPriceEl.textContent = priceDisplay;
 
       if (typeBadgeEl) {
         if (!plan.inStock) {
-          typeBadgeEl.textContent = "已售罄";
+          typeBadgeEl.textContent = plan.stockCount === null ? "库存待确认" : "已售罄";
           typeBadgeEl.dataset.tone = "oos";
         } else if (plan.fulfillType === "account") {
           typeBadgeEl.textContent = "成品账号";
@@ -634,24 +768,41 @@ const firstSelectable =
         }
       }
 
-      if (hintEl) {
-        hintEl.textContent = plan.summary || plan.notice.delivery;
+      if (stockBadgeEl) {
+        if (simulatedStock) {
+          stockBadgeEl.hidden = false;
+          stockBadgeEl.textContent = "模拟库存";
+          stockBadgeEl.dataset.tone = "ok";
+        } else if (plan.stockCount === 0) {
+          stockBadgeEl.hidden = false;
+          stockBadgeEl.textContent = "库存 0 · 已售罄";
+          stockBadgeEl.dataset.tone = "oos";
+        } else if (plan.stockCount === -1) {
+          stockBadgeEl.hidden = false;
+          stockBadgeEl.textContent = "现货充足";
+          stockBadgeEl.dataset.tone = "ok";
+        } else if (typeof plan.stockCount === "number") {
+          stockBadgeEl.hidden = false;
+          if (plan.stockCount <= 5) {
+            stockBadgeEl.textContent = `库存紧张 · 仅剩 ${plan.stockCount}`;
+            stockBadgeEl.dataset.tone = "low";
+          } else {
+            stockBadgeEl.textContent = `现货 · 余 ${plan.stockCount}`;
+            stockBadgeEl.dataset.tone = "ok";
+          }
+        } else {
+          stockBadgeEl.hidden = true;
+          stockBadgeEl.textContent = "";
+        }
       }
 
+      if (hintEl) {
+        hintEl.textContent = plan.summary;
+        hintEl.hidden = !plan.summary;
+      }
       if (deliveryEl) deliveryEl.textContent = plan.notice.delivery;
       if (reqEl) reqEl.textContent = plan.notice.requirement;
       if (warrantyEl) warrantyEl.textContent = plan.notice.warranty;
-
-      if (warnEl) {
-        const w = plan.notice.warning || plan.accountWarning;
-        if (w) {
-          warnEl.hidden = false;
-          warnEl.textContent = w;
-        } else {
-          warnEl.hidden = true;
-          warnEl.textContent = "";
-        }
-      }
 
       pillsEl.innerHTML = "";
       for (const p of family.plans) {
@@ -661,9 +812,28 @@ const firstSelectable =
           "plan-pill tabular" +
           (p.id === plan.id ? " active" : "") +
           (p.inStock ? "" : " is-oos");
-        btn.textContent = p.inStock
+
+        const mainSpan = document.createElement("span");
+        mainSpan.textContent = p.inStock
           ? `${p.planLabel} · ¥${p.priceCny}`
-          : `${p.planLabel} · 已售罄`;
+          : `${p.planLabel}`;
+        btn.appendChild(mainSpan);
+
+        const stockSpan = document.createElement("span");
+        if (p.stockCount === 0) {
+          stockSpan.className = "pill-stock oos";
+          stockSpan.textContent = "已售罄";
+          btn.appendChild(stockSpan);
+        } else if (!simulatedStock && p.stockCount === -1) {
+          stockSpan.className = "pill-stock";
+          stockSpan.textContent = "现货";
+          btn.appendChild(stockSpan);
+        } else if (!simulatedStock && typeof p.stockCount === "number") {
+          stockSpan.className = p.stockCount <= 5 ? "pill-stock low" : "pill-stock";
+          stockSpan.textContent = p.stockCount <= 5 ? `仅剩${p.stockCount}` : `余${p.stockCount}`;
+          btn.appendChild(stockSpan);
+        }
+
         btn.dataset.productId = String(p.id);
         btn.dataset.testid = `plan-${p.slug}`;
         btn.setAttribute("aria-pressed", p.id === plan.id ? "true" : "false");
@@ -677,20 +847,12 @@ const firstSelectable =
       updateSubmitButton();
     }
 
-    function openPolicyModal() {
+    let policyTrigger: HTMLElement | null = null;
+
+    function openPolicyModal(event: Event) {
       const plan = currentPlan();
       if (!modal || !modalTitle || !modalList || !plan) return;
       modalTitle.textContent = plan.name;
-      if (modalWarn) {
-        const w = plan.notice.warning || plan.accountWarning;
-        if (w) {
-          modalWarn.hidden = false;
-          modalWarn.textContent = w;
-        } else {
-          modalWarn.hidden = true;
-          modalWarn.textContent = "";
-        }
-      }
       if (modalOfficial) {
         const hasOfficial = Boolean(plan.notice.officialPolicyText);
         modalOfficial.hidden = !hasOfficial;
@@ -704,11 +866,13 @@ const firstSelectable =
         li.textContent = item;
         modalList.appendChild(li);
       }
-      modal.hidden = false;
+      policyTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+      if (!modal.open) modal.showModal();
+      closePolicyBtn?.focus();
     }
 
     function closePolicyModal() {
-      if (modal) modal.hidden = true;
+      modal?.close();
     }
 
     openPolicyBtn?.addEventListener("click", openPolicyModal);
@@ -718,9 +882,7 @@ const firstSelectable =
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) closePolicyModal();
     });
-    document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && modal && !modal.hidden) closePolicyModal();
-    });
+    modal?.addEventListener("close", () => policyTrigger?.focus());
 
     function selectFamily(id: string) {
       const family = families.find((f) => f.id === id);
@@ -748,7 +910,7 @@ const firstSelectable =
       errorEl.hidden = true;
       const plan = currentPlan();
       if (!plan || !plan.inStock) {
-        errorEl.textContent = "请选择有货套餐";
+        errorEl.textContent = "请选择库存已确认的套餐";
         errorEl.hidden = false;
         return;
       }
@@ -798,7 +960,10 @@ const firstSelectable =
         const res = await fetch("/api/orders", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ productId: plan.id }),
+          body: JSON.stringify({
+            productId: plan.id,
+            paymentChannel: selectedChannel,
+          }),
         });
         const data = await res.json();
         if (res.status === 401) {
@@ -847,11 +1012,6 @@ const firstSelectable =
     font-size: 0.82rem;
     font-weight: 500;
     color: var(--foreground);
-  }
-
-  .section-meta {
-    font-size: 0.78rem;
-    color: var(--muted-foreground);
   }
 
   .empty {
@@ -988,7 +1148,6 @@ const firstSelectable =
     font-weight: 600;
   }
 
-  /* Equal-height Integrated Plan Details + Checkout Workbench */
   .workbench {
     margin-top: 1.15rem;
     padding: 1.65rem 1.75rem;
@@ -1005,7 +1164,6 @@ const firstSelectable =
   .workbench-left {
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: 1.35rem;
   }
 
@@ -1051,10 +1209,30 @@ const firstSelectable =
     border: 1px solid #fecaca;
   }
 
-  .checkout-hint {
-    margin: 0.35rem 0 0;
-    font-size: 0.86rem;
-    color: var(--muted-foreground);
+  .stock-badge {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.2rem 0.6rem;
+    border-radius: 999px;
+    background: #f0fdf4;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+  }
+
+  .stock-badge[hidden] {
+    display: none;
+  }
+
+  .stock-badge[data-tone="low"] {
+    background: var(--amber-bg);
+    color: var(--amber-text);
+    border-color: var(--amber-border);
+  }
+
+  .stock-badge[data-tone="oos"] {
+    background: #fef2f2;
+    color: #dc2626;
+    border-color: #fecaca;
   }
 
   .sub-label {
@@ -1065,6 +1243,12 @@ const firstSelectable =
     margin-bottom: 0.55rem;
   }
 
+  .checkout-hint {
+    margin: 0.35rem 0 0;
+    font-size: 0.86rem;
+    color: var(--muted-foreground);
+  }
+
   .plan-pills {
     display: flex;
     flex-wrap: wrap;
@@ -1072,8 +1256,11 @@ const firstSelectable =
   }
 
   :global(.plan-pill) {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
     height: 2.05rem;
-    padding: 0 0.85rem;
+    padding: 0 0.75rem 0 0.85rem;
     border-radius: 999px;
     border: 1px solid var(--border-strong);
     background: var(--surface);
@@ -1085,6 +1272,41 @@ const firstSelectable =
       background 0.15s ease,
       border-color 0.15s ease,
       color 0.15s ease;
+  }
+
+  :global(.plan-pill .pill-stock) {
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1;
+    padding: 0.18rem 0.42rem;
+    border-radius: 999px;
+    background: #f0fdf4;
+    color: #15803d;
+  }
+
+  :global(.plan-pill .pill-stock.low) {
+    background: #fffbeb;
+    color: #b45309;
+  }
+
+  :global(.plan-pill .pill-stock.oos) {
+    background: #fef2f2;
+    color: #dc2626;
+  }
+
+  :global(.plan-pill.active .pill-stock) {
+    background: rgba(255, 255, 255, 0.2);
+    color: #ffffff;
+  }
+
+  :global(.plan-pill.active .pill-stock.low) {
+    background: rgba(251, 191, 36, 0.26);
+    color: #fef3c7;
+  }
+
+  :global(.plan-pill.is-oos.active .pill-stock.oos) {
+    background: rgba(220, 38, 38, 0.12);
+    color: #b91c1c;
   }
 
   :global(.plan-pill:hover:not(:disabled):not(.active)) {
@@ -1118,7 +1340,6 @@ const firstSelectable =
 
   /* Pre-Purchase Structured Notice Box */
   .notice-card {
-    margin-top: auto;
     padding: 1.05rem 1.15rem;
     border-radius: 0.95rem;
     background: var(--background);
@@ -1181,17 +1402,7 @@ const firstSelectable =
     color: var(--foreground);
   }
 
-  .account-warning {
-    margin: 0.85rem 0 0;
-    padding: 0.65rem 0.8rem;
-    border-radius: 0.65rem;
-    background: var(--amber-bg);
-    border: 1px solid var(--amber-border);
-    color: var(--amber-text);
-    font-size: 0.79rem;
-    line-height: 1.5;
-  }
-
+  /* Right Column: Stretched Full-Height Checkout Card */
   .policy-red-alert {
     display: block;
     width: 100%;
@@ -1214,16 +1425,11 @@ const firstSelectable =
     border-color: #fca5a5;
   }
 
-  /* Right Column: Stretched Full-Height Checkout Card */
   .workbench-right {
-    display: flex;
-    flex-direction: column;
+    align-self: center;
   }
 
   .checkout-card {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
     padding: 1.25rem 1.35rem;
     border-radius: 1rem;
     background: var(--background);
@@ -1241,27 +1447,103 @@ const firstSelectable =
     margin-bottom: 0;
   }
 
-  .pay-method-tag {
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    font-weight: 500;
-    color: var(--muted-foreground);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    padding: 0.18rem 0.55rem;
-    border-radius: 999px;
-  }
-
   .order-summary-strip {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: baseline;
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.75rem 0.9rem;
-    margin-bottom: 1.1rem;
+    margin-bottom: 0.85rem;
     border-radius: 0.7rem;
     background: var(--surface);
     border: 1px solid var(--border);
+  }
+
+  .pay-channel-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+    margin-bottom: 1rem;
+  }
+
+  .pay-channel-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.7rem;
+    border-radius: 0.7rem;
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  }
+
+  .pay-channel-btn:hover:not(.active) {
+    border-color: rgba(15, 23, 42, 0.24);
+  }
+
+  .pay-channel-btn.active {
+    border-color: var(--magnetic);
+    background: #f5f8ff;
+    box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.12);
+  }
+
+  .channel-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.5rem;
+    flex-shrink: 0;
+  }
+
+  .channel-icon.cny {
+    background: rgba(22, 119, 255, 0.1);
+    color: #1677ff;
+  }
+
+  .channel-icon.usdt {
+    background: rgba(22, 163, 74, 0.11);
+    color: #15803d;
+  }
+
+  .dev-login-btn {
+    width: 100%;
+    padding: 0.45rem 0.7rem;
+    border-radius: 0.6rem;
+    border: 1px dashed var(--border-strong);
+    background: var(--surface);
+    color: var(--muted-foreground);
+    font: inherit;
+    font-size: 0.74rem;
+    cursor: pointer;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .dev-login-btn:hover {
+    border-color: var(--magnetic);
+    color: var(--magnetic);
+  }
+
+  .channel-text {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.2;
+  }
+
+  .channel-text strong {
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  .channel-text small {
+    font-size: 0.68rem;
+    color: var(--muted-foreground);
+    margin-top: 0.12rem;
   }
 
   .summary-plan {
@@ -1278,10 +1560,8 @@ const firstSelectable =
   }
 
   .checkout-form {
-    flex: 1;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
     gap: 1.25rem;
   }
 
@@ -1420,7 +1700,6 @@ const firstSelectable =
   }
 
   .checkout-actions {
-    margin-top: auto;
     display: flex;
     flex-direction: column;
     gap: 0.65rem;
@@ -1491,19 +1770,25 @@ const firstSelectable =
 
   /* Policy Modal */
   .policy-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    background: rgba(15, 23, 42, 0.36);
-    backdrop-filter: blur(6px);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1.25rem;
+    width: min(calc(100% - 2rem), 600px);
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: 0;
+    background: transparent;
+    color: var(--foreground);
+    border: 0;
+    border-radius: 1.2rem;
   }
 
-  .policy-backdrop[hidden] {
-    display: none;
+  .policy-backdrop::backdrop {
+    background: rgba(15, 23, 42, 0.46);
+    backdrop-filter: blur(4px);
+  }
+
+  .summary-terms {
+    grid-column: 1 / -1;
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
   }
 
   .policy-sheet {
@@ -1522,13 +1807,6 @@ const firstSelectable =
     gap: 1rem;
     padding: 1.25rem 1.4rem 1rem;
     border-bottom: 1px solid var(--border);
-  }
-
-  .policy-kicker {
-    margin: 0;
-    font-size: 0.74rem;
-    font-weight: 500;
-    color: var(--magnetic);
   }
 
   .policy-sheet-head h3 {
@@ -1566,17 +1844,6 @@ const firstSelectable =
     font-weight: 600;
     color: var(--muted-foreground);
     letter-spacing: 0.02em;
-  }
-
-  .policy-warning-box {
-    margin-bottom: 1rem;
-    padding: 0.75rem 0.9rem;
-    border-radius: 0.7rem;
-    background: var(--amber-bg);
-    border: 1px solid var(--amber-border);
-    color: var(--amber-text);
-    font-size: 0.82rem;
-    line-height: 1.55;
   }
 
   .policy-official-box {

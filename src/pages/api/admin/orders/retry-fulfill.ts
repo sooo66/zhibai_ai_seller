@@ -24,14 +24,17 @@ export const POST: APIRoute = async ({ request, cookies }) => {
         headers: { "Content-Type": "application/json" },
       });
     }
-    if (current.payment_status !== "paid" && current.payment_status !== "manual_review") {
-      return new Response(JSON.stringify({ error: "仅已付款/人工复核订单可重试履约" }), {
+    if (current.payment_status !== "paid") {
+      return new Response(JSON.stringify({ error: "仅已付款订单可重试履约" }), {
         status: 400,
         headers: { "Content-Type": "application/json" },
       });
     }
-    const order = await confirmPaidAndFulfill(body.orderNo);
-    return new Response(JSON.stringify({ order }), {
+    const order = await confirmPaidAndFulfill(body.orderNo, {
+      allowNewAttemptAfterCanceled: true,
+      allowRetryFromError: true,
+    });
+    return new Response(JSON.stringify({ orderNo: order?.order_no, fulfillStatus: order?.fulfill_status }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

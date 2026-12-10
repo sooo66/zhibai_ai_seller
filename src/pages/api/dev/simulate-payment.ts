@@ -1,7 +1,9 @@
 import type { APIRoute } from "astro";
 import { z } from "zod";
-import { env } from "../../../lib/env";
+import { devToolsEnabled } from "../../../lib/env";
 import { getOrderByNo } from "../../../lib/db";
+import { getSessionUser } from "../../../lib/auth";
+import { ownsOrder, orderNotFound } from "../../../lib/order-access";
 import { confirmPaymentAndFulfill, orderPublicView } from "../../../lib/payment-confirm";
 
 export const prerender = false;
@@ -11,8 +13,8 @@ const schema = z.object({
   txId: z.string().min(8).optional(),
 });
 
-export const POST: APIRoute = async ({ request }) => {
-  if (env("ALLOW_PAYMENT_SIMULATE") !== "1") {
+export const POST: APIRoute = async ({ request, cookies }) => {
+  if (!devToolsEnabled()) {
     return new Response(JSON.stringify({ error: "simulate disabled" }), {
       status: 403,
       headers: { "Content-Type": "application/json" },
@@ -21,12 +23,7 @@ export const POST: APIRoute = async ({ request }) => {
   try {
     const body = schema.parse(await request.json());
     const order = getOrderByNo(body.orderNo);
-    if (!order) {
-      return new Response(JSON.stringify({ error: "订单不存在" }), {
-        status: 404,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
+    if (!order || !ownsOrder(order, getSessionUser(cookies))) return orderNotFound();
     const txId =
       body.txId ||
       `SIM${Date.now().toString(16)}${Math.floor(Math.random() * 1e6).toString(16)}`.padEnd(

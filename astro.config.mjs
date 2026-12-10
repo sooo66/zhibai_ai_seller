@@ -3,7 +3,7 @@ import tailwindcss from "@tailwindcss/vite";
 import node from "@astrojs/node";
 
 export default defineConfig({
-  site: "https://zhibai.nanaland.xyz",
+  site: "https://magfieldai.top",
   output: "server",
   adapter: node({ mode: "standalone" }),
   vite: {
