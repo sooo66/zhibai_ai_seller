@@ -53,44 +53,6 @@ function getIntervalMs() {
   return Number.isFinite(sec) && sec >= 15 ? sec * 1000 : DEFAULT_INTERVAL_MS;
 }
 
-function htmlToPlainText(raw: string): string {
-  return raw
-    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(
-      /<a\b[^>]*href=["'](https?:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
-      (_, href: string, inner: string) => {
-        const text = inner.replace(/<[^>]+>/g, "").trim();
-        const cleanHref = href.replace(/\/$/, "");
-        if (!text) return cleanHref;
-        if (
-          text.includes(cleanHref) ||
-          text.includes(cleanHref.replace(/^https?:\/\//, ""))
-        ) {
-          return text;
-        }
-        return `${text} (${cleanHref})`;
-      },
-    )
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<(ul|ol|p|div|h[1-6]|section|article|tr)\b[^>]*>/gi, "\n")
-    .replace(/<\/(p|div|li|h[1-6]|tr|ul|ol|section|article)>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/([\u4e00-\u9fff])(https?:\/\/)/g, "$1 $2")
-    .replace(/\r\n/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[ \t]+/g, " ").trim())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 function parsePositiveNumber(v: unknown): number | null {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -162,8 +124,6 @@ async function fetchUpstreamItems(): Promise<{
 
   for (const product of allProducts) {
     const title = pickLocalizedText(product.title) || product.slug;
-    const rawContent = pickLocalizedText(product.content) || pickLocalizedText(product.description);
-    const plainDesc = rawContent ? htmlToPlainText(rawContent) : "";
     const supportsPrefix = productSupportsCdkPrefix(product);
     const skus = Array.isArray(product.skus) ? product.skus : [];
     const activeSkus = skus.filter((s) => s.is_active);
@@ -188,9 +148,6 @@ async function fetchUpstreamItems(): Promise<{
         supportsCdkPrefix: supportsPrefix,
         racePrices: Object.create(null),
       };
-      if (plainDesc) {
-        descriptionByCode[key] = plainDesc;
-      }
     };
 
     // Index by product.slug (canonical) and by explicit sku id ("sku:<id>" and "<id>")

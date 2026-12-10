@@ -148,18 +148,18 @@ type PlanKeyPoints = {
 const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   "gpt-go-eg": {
     delivery: "自动发放 ChatGPT Go 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "前往 icdk.cc「开始充值」核验卡密并检测账号后确认提交，账单抬头可选填",
-    warranty: "以兑换站实际充值结果为准；妥善保管原卡密用于查进度、下账单与售后核对",
+    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认当前无生效订阅后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-half-ph": {
     delivery: "自动发放半价 Plus 订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "账号必须已有半价资格；目前半价风控较严，核验通过仍可能失败，无资格请选正价 Plus",
-    warranty: "以兑换站实际充值结果为准；遇到异常请保留订单号与原卡密联系客服核对",
+    requirement: "务必先到 icdk.cc「查询账号情况」检测是否具备半价资格；半价风控较严，无资格请选本站正价 Plus",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-pro-10x-chile": {
     delivery: "自动发放 Pro 100（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载账单",
-    requirement: "前往 icdk.cc「开始充值」核验卡密并检测账号状态后确认提交，账单抬头可选填",
-    warranty: "以兑换站实际充值结果为准；凭同一张完整卡密查进度、下载 Stripe 账单与售后核对",
+    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认当前无生效订阅后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-ios": {
     delivery: "发放 iOS 渠道自助充值卡密 + 专用充值地址（美/巴/加礼品卡）",
@@ -190,18 +190,18 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   },
   "gpt-pro-50x-chile": {
     delivery: "自动发放 Pro 500（智利区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "前往 icdk.cc 检测账号确认符合条件后提交；Pro 500 充值须等待原单专卡资金就绪",
-    warranty: "以兑换站实际充值结果为准；凭同一张完整卡密查进度、下载账单与售后核对",
+    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态，确认无生效订阅；Pro 500 须等专卡资金就绪",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-plus-ph": {
     delivery: "自动发放 Plus（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "前往 icdk.cc「开始充值」核验卡密并检测账号后确认提交，账单抬头可选填",
-    warranty: "以兑换站实际充值结果为准；凭同一张完整卡密查进度、下载账单与售后核对",
+    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态（推荐 Gmail，须无生效订阅）后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "gpt-pro-20x-ph": {
     delivery: "自动发放 Pro 200（菲律宾区）订阅卡密 + 兑换网址（icdk.cc），支持查进度与下载 Stripe 账单",
-    requirement: "前往 icdk.cc「开始充值」核验卡密并检测账号后确认提交，账单抬头可选填",
-    warranty: "以兑换站实际充值结果为准；凭同一张完整卡密查进度、下载账单与售后核对",
+    requirement: "下单前请先到 icdk.cc「查询账号情况」检测账号状态（续费建议彻底到期 3 天后再充）后再下单",
+    warranty: "卡密发出后不支持无理由退款；出卡或充值异常联系客服核实处理，封号及平台风控不在售后范围内",
   },
   "codex-points": {
     delivery: "发放兑换卡密，前往指定站点（aiee.fun）登录账号自助兑换",
@@ -211,12 +211,12 @@ const PLAN_KEYPOINTS_BY_SLUG: Record<string, PlanKeyPoints> = {
   "grok-plus": {
     delivery: "付款后自动发放 Grok Plus 月付卡密，按订单指引完成账号授权、预检与确认",
     requirement: "已有 X（Twitter）蓝 V 订阅须等完全到期后再充（取消自动续费≠已到期）",
-    warranty: "以原单查询结果为准；遇异常或结果未明时勿重复提交，凭订单号联系客服",
+    warranty: "卡密发出后不支持无理由退款；遇异常勿重复提交凭单号联系客服，封号及平台风控不在售后范围内",
   },
   "grok-premium": {
     delivery: "付款后自动发放 Grok Premium 月付卡密，按订单指引完成账号授权、预检与确认",
     requirement: "已有 X（Twitter）蓝 V 订阅须等完全到期后再充（取消自动续费≠已到期）",
-    warranty: "以原单查询结果为准；遇异常或结果未明时勿重复提交，凭订单号联系客服",
+    warranty: "卡密发出后不支持无理由退款；遇异常勿重复提交凭单号联系客服，封号及平台风控不在售后范围内",
   },
   "grok-super": {
     delivery: "发放美区卡付自助卡密（aiee.fun）充至原号，含 Grok Bot / Cursor / X 权益",
@@ -299,7 +299,7 @@ export function getStorefrontCopy(p: Product, upstreamDesc?: string): Storefront
     "售后规则以完整商品说明为准；封号通常不在质保范围内";
 
   const warning = p.account_warning || mapped?.warning || "";
-  const officialPolicyText = (upstreamDesc || "").trim() || (p.description || "").trim();
+  const officialPolicyText = (p.description || "").trim() || (upstreamDesc || "").trim();
 
   const policyBullets = [
     isAccount
